@@ -348,19 +348,14 @@ fn scan_for_declaration_structure_error(
     }
     let is_declaration = is_declaration_node(node);
     let check_direct_children = is_declaration || !inside_executable_body;
-    let executable_body = is_declaration
-        .then(|| executable_body_field(node))
-        .flatten();
+    let executable_body = executable_body_field(node);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if check_direct_children && (child.is_error() || child.is_missing()) {
             return Some(child);
         }
-        let child_inside_body = if is_declaration {
-            Some(child) == executable_body
-        } else {
-            inside_executable_body
-        };
+        let child_inside_body =
+            Some(child) == executable_body || (!is_declaration && inside_executable_body);
         if let Some(found) = scan_for_declaration_structure_error(child, child_inside_body) {
             return Some(found);
         }
@@ -402,12 +397,10 @@ fn is_declaration_node(node: Node<'_>) -> bool {
     )
 }
 
-/// `node`'s `body` field, when `node` is a declaration kind whose body
-/// *executes* — a function's or method's own statements — as opposed to a
-/// `mod`/`impl`/`trait`/`struct`/`enum`/`class`/`namespace`'s own list of
-/// further declarations. `None` for the latter, so their own `body` gets the
-/// structural check like everything else rather than being treated as an
-/// opaque zone.
+/// `node`'s `body` field, when it holds executable code or a Lean proof term.
+/// That includes the right-hand side of a theorem equation. Containers whose
+/// bodies hold declarations return `None` so the scanner checks those bodies
+/// for declaration structure errors.
 ///
 /// Rust, Python and TypeScript use the *same* node kind, and the *same* field
 /// name (`body`), for both a declaration's executable body and (Python,
@@ -426,6 +419,9 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
         return node
             .children_by_field_name("body", &mut cursor)
             .find(Node::is_named);
+    }
+    if node.kind() == "match_alt" && node.parent().is_some_and(|parent| parent.kind() == "theorem") {
+        return node.child_by_field_name("body");
     }
     if !matches!(
         node.kind(),
