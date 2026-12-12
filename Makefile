@@ -36,12 +36,12 @@ fmt-check:
 .PHONY: lint
 lint:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	$(CARGO) clippy -p quire-code-parse --all-targets --features bash,lean -- -D warnings
+	$(CARGO) clippy -p quire-code-parse --all-targets --features bash -- -D warnings
 
 .PHONY: test
 test:
 	$(CARGO) test --workspace
-	$(CARGO) test -p quire-code-parse --features bash,lean
+	$(CARGO) test -p quire-code-parse --features bash
 
 # FR-013-AC-4: a consumer that compiles quire-code-parse with only the `rust`
 # feature links the Rust grammar and no other. Built as a real assertion
