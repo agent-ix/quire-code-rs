@@ -421,7 +421,11 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
             .children_by_field_name("body", &mut cursor)
             .find(Node::is_named);
     }
-    if node.kind() == "match_alt" && node.parent().is_some_and(|parent| parent.kind() == "theorem") {
+    if node.kind() == "match_alt"
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "theorem")
+    {
         return node.child_by_field_name("body");
     }
     if !matches!(
