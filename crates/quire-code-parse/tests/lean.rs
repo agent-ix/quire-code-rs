@@ -1,4 +1,5 @@
 #![cfg(feature = "lean")]
+#![allow(clippy::expect_used)] // A missing parse result or node fails the fixture.
 
 use ix_trace_rs::trace;
 use quire_code_parse::{parse_file, Language};
