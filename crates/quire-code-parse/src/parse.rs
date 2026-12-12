@@ -339,6 +339,7 @@ fn first_declaration_structure_error(root: Node<'_>) -> Option<Node<'_>> {
 /// declaration's own name, signature and (if it is itself executable) body
 /// are each subject to the same rule again, independent of the body they
 /// happen to sit inside.
+#[implements("FR-013-AC-3", "FR-013-AC-10", "FR-013-AC-16")]
 fn scan_for_declaration_structure_error(
     node: Node<'_>,
     inside_executable_body: bool,
