@@ -28,11 +28,10 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-python = "0.25.0"
 tree-sitter-bash = "0.25.1"
-tree-sitter-lean = { git = "https://github.com/Julian/tree-sitter-lean", rev = "eb87b4b1387e7962652075f5d1506119a8dfdea4" }
 
 [package]
 name = "quire-code-rs"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Deterministic source-code knowledge-graph extraction (tree-sitter) for the Filament/Quire ecosystem."
