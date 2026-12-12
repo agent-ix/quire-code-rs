@@ -33,3 +33,7 @@ version = 2
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+    "https://github.com/agent-ix/ix-trace-rs",
+    "https://github.com/Julian/tree-sitter-lean",
+]

@@ -396,6 +396,7 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "class_declaration"
             | "class"
             | "internal_module"
+            | "theorem"
     )
 }
 
@@ -416,6 +417,13 @@ fn is_declaration_node(node: Node<'_>) -> bool {
 /// ambient-module spelling was not separately verified; see FR-013's "Known
 /// limitations" for why this rule is nonetheless expected to cover it.)
 fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
+    // Lean marks both the assignment token and the proof term as body.
+    if node.kind() == "theorem" {
+        let mut cursor = node.walk();
+        return node
+            .children_by_field_name("body", &mut cursor)
+            .find(Node::is_named);
+    }
     if !matches!(
         node.kind(),
         "function_item"

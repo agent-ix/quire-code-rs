@@ -3,15 +3,15 @@
 //! Implements the language half of
 //! [FR-013](../../../spec/functional/FR-013-borrowed-parse-tree-api.md).
 //! Each variant is reachable only through its own Cargo feature
-//! (FR-013-CON-3): a crate compiled with a subset of `rust`/`python`/
-//! `typescript`/`bash` has that subset of variants and no others, so
+//! (FR-013-CON-3): a crate compiled with one grammar feature has that
+//! grammar's variants only, so
 //! `--no-default-features --features rust` cannot construct, match on, or
 //! link the grammar for a language it did not ask for.
 
 /// A source language this crate can parse.
 ///
 /// `#[non_exhaustive]`: a language is an open set this crate does not own the
-/// full membership of. Adding a fourth language is additive for every
+/// full membership of. Adding a language is additive for every
 /// existing consumer's `match`, unlike a closed decision domain this crate
 /// *does* own (there is none here — contrast the consumer-owned
 /// classification enums this crate deliberately does not define; see the
@@ -29,6 +29,8 @@ pub enum Language {
     Tsx,
     #[cfg(feature = "bash")]
     Bash,
+    #[cfg(feature = "lean")]
+    Lean,
 }
 
 impl Language {
@@ -49,6 +51,8 @@ impl Language {
             Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             #[cfg(feature = "bash")]
             Language::Bash => tree_sitter_bash::LANGUAGE.into(),
+            #[cfg(feature = "lean")]
+            Language::Lean => tree_sitter_lean::LANGUAGE.into(),
         }
     }
 }
@@ -73,6 +77,8 @@ mod tests {
             Language::Tsx,
             #[cfg(feature = "bash")]
             Language::Bash,
+            #[cfg(feature = "lean")]
+            Language::Lean,
         ];
         for language in languages {
             let mut parser = tree_sitter::Parser::new();
@@ -89,12 +95,13 @@ mod tests {
         feature = "rust",
         not(feature = "python"),
         not(feature = "typescript"),
-        not(feature = "bash")
+        not(feature = "bash"),
+        not(feature = "lean")
     ))]
     #[test]
     fn rust_only_build_has_one_language_variant() {
         let only = Language::Rust;
-        // If `Python`, `TypeScript`, `Tsx` or `Bash` were reachable under this
+        // If another language variant were reachable under this
         // feature set, this match would fail to compile as non-exhaustive —
         // the assertion is the compiler accepting the match, not the runtime
         // value.

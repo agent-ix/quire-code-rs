@@ -36,12 +36,12 @@ fmt-check:
 .PHONY: lint
 lint:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	$(CARGO) clippy -p quire-code-parse --all-targets --features bash -- -D warnings
+	$(CARGO) clippy -p quire-code-parse --all-targets --features bash,lean -- -D warnings
 
 .PHONY: test
 test:
 	$(CARGO) test --workspace
-	$(CARGO) test -p quire-code-parse --features bash
+	$(CARGO) test -p quire-code-parse --features bash,lean
 
 # FR-013-AC-4: a consumer that compiles quire-code-parse with only the `rust`
 # feature links the Rust grammar and no other. Built as a real assertion
@@ -76,11 +76,11 @@ check-single-grammar:
 		echo "FAIL: tree-sitter-typescript is reachable with only the rust feature enabled" >&2; \
 		exit 1; \
 	fi; \
-	if echo "$$tree_output" | grep -q "tree-sitter-bash"; then \
-		echo "FAIL: tree-sitter-bash is reachable with only the rust feature enabled" >&2; \
+	if echo "$$tree_output" | grep -Eq 'tree-sitter-(bash|lean)'; then \
+		echo "FAIL: Bash or Lean is reachable with only the rust feature enabled" >&2; \
 		exit 1; \
 	fi; \
-	echo "check-single-grammar: tree-sitter-rust is linked and tree-sitter-python/typescript/bash are not"
+	echo "check-single-grammar: tree-sitter-rust is linked and tree-sitter-python/typescript/bash/lean are not"
 
 # `measurement` is default-off (required-features on the bin and test target)
 # so a plain `make test`/`cargo test --workspace` silently skips both rather
