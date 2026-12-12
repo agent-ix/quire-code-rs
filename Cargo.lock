@@ -697,7 +697,7 @@ checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 
 [[package]]
 name = "quire-code-parse"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ix-trace-rs",
  "proptest",
@@ -705,6 +705,7 @@ dependencies = [
  "thiserror",
  "tree-sitter",
  "tree-sitter-bash",
+ "tree-sitter-lean",
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
@@ -712,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "quire-code-rs"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ix-trace-rs",
  "jsonschema",
@@ -1078,6 +1079,15 @@ name = "tree-sitter-language"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009994f150cc0cd50ff54917d5bc8bffe8cad10ca10d81c34da2ec421ae61782"
+
+[[package]]
+name = "tree-sitter-lean"
+version = "0.2.0"
+source = "git+https://github.com/Julian/tree-sitter-lean?rev=eb87b4b1387e7962652075f5d1506119a8dfdea4#eb87b4b1387e7962652075f5d1506119a8dfdea4"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "tree-sitter-python"

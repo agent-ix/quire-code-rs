@@ -2,6 +2,7 @@
 //!
 //! Implements [FR-013](../../../spec/functional/FR-013-borrowed-parse-tree-api.md).
 
+use ix_trace_rs::implements;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::error::{Diagnostic, ParseError};
@@ -338,6 +339,7 @@ fn first_declaration_structure_error(root: Node<'_>) -> Option<Node<'_>> {
 /// declaration's own name, signature and (if it is itself executable) body
 /// are each subject to the same rule again, independent of the body they
 /// happen to sit inside.
+#[implements("FR-013-AC-3", "FR-013-AC-10", "FR-013-AC-16")]
 fn scan_for_declaration_structure_error(
     node: Node<'_>,
     inside_executable_body: bool,
@@ -347,19 +349,14 @@ fn scan_for_declaration_structure_error(
     }
     let is_declaration = is_declaration_node(node);
     let check_direct_children = is_declaration || !inside_executable_body;
-    let executable_body = is_declaration
-        .then(|| executable_body_field(node))
-        .flatten();
+    let executable_body = executable_body_field(node);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if check_direct_children && (child.is_error() || child.is_missing()) {
             return Some(child);
         }
-        let child_inside_body = if is_declaration {
-            Some(child) == executable_body
-        } else {
-            inside_executable_body
-        };
+        let child_inside_body =
+            Some(child) == executable_body || (!is_declaration && inside_executable_body);
         if let Some(found) = scan_for_declaration_structure_error(child, child_inside_body) {
             return Some(found);
         }
@@ -374,6 +371,7 @@ fn scan_for_declaration_structure_error(
 /// state, not to decide the structural check itself — that check applies to
 /// every node by default regardless of this list, matching FR-013-AC-10's
 /// rule directly rather than approximating it.
+#[implements("FR-013-AC-10", "FR-013-AC-16")]
 fn is_declaration_node(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
@@ -396,15 +394,14 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "class_declaration"
             | "class"
             | "internal_module"
+            | "theorem"
     )
 }
 
-/// `node`'s `body` field, when `node` is a declaration kind whose body
-/// *executes* — a function's or method's own statements — as opposed to a
-/// `mod`/`impl`/`trait`/`struct`/`enum`/`class`/`namespace`'s own list of
-/// further declarations. `None` for the latter, so their own `body` gets the
-/// structural check like everything else rather than being treated as an
-/// opaque zone.
+/// `node`'s `body` field, when it holds executable code or a Lean proof term.
+/// That includes the right-hand side of a theorem equation. Containers whose
+/// bodies hold declarations return `None` so the scanner checks those bodies
+/// for declaration structure errors.
 ///
 /// Rust, Python and TypeScript use the *same* node kind, and the *same* field
 /// name (`body`), for both a declaration's executable body and (Python,
@@ -415,7 +412,22 @@ fn is_declaration_node(node: Node<'_>) -> bool {
 /// on the field value's kind. (TypeScript's `declare module "..."`
 /// ambient-module spelling was not separately verified; see FR-013's "Known
 /// limitations" for why this rule is nonetheless expected to cover it.)
+#[implements("FR-013-AC-10", "FR-013-AC-16")]
 fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
+    // Lean marks both the assignment token and the proof term as body.
+    if node.kind() == "theorem" {
+        let mut cursor = node.walk();
+        return node
+            .children_by_field_name("body", &mut cursor)
+            .find(Node::is_named);
+    }
+    if node.kind() == "match_alt"
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "theorem")
+    {
+        return node.child_by_field_name("body");
+    }
     if !matches!(
         node.kind(),
         "function_item"

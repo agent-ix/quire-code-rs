@@ -20,6 +20,8 @@ allow = [
 exceptions = [
     { allow = ["AGPL-3.0-or-later"], crate = "quire-code-rs" },
     { allow = ["AGPL-3.0-or-later"], crate = "quire-code-parse" },
+    # This trace attribute proc macro uses the same license as both workspace crates.
+    { allow = ["AGPL-3.0-or-later"], crate = "ix-trace-rs" },
 ]
 confidence-threshold = 0.9
 
@@ -33,3 +35,7 @@ version = 2
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+    "https://github.com/agent-ix/ix-trace-rs",
+    "https://github.com/Julian/tree-sitter-lean",
+]
