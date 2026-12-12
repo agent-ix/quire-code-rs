@@ -20,6 +20,8 @@ allow = [
 exceptions = [
     { allow = ["AGPL-3.0-or-later"], crate = "quire-code-rs" },
     { allow = ["AGPL-3.0-or-later"], crate = "quire-code-parse" },
+    # This trace attribute proc macro uses the same license as both workspace crates.
+    { allow = ["AGPL-3.0-or-later"], crate = "ix-trace-rs" },
 ]
 confidence-threshold = 0.9
 
