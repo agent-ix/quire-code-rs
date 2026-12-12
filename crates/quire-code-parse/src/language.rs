@@ -8,6 +8,8 @@
 //! `--no-default-features --features rust` cannot construct, match on, or
 //! link the grammar for a language it did not ask for.
 
+use ix_trace_rs::implements;
+
 /// A source language this crate can parse.
 ///
 /// `#[non_exhaustive]`: a language is an open set this crate does not own the
@@ -39,6 +41,7 @@ impl Language {
     /// Exhaustive without a wildcard arm: every variant that can exist is
     /// gated by the same feature as its grammar dependency, so there is no
     /// reachable variant this match does not cover.
+    #[implements("FR-013-AC-16")]
     pub(crate) fn grammar(self) -> tree_sitter::Language {
         match self {
             #[cfg(feature = "rust")]

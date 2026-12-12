@@ -2,6 +2,7 @@
 //!
 //! Implements [FR-013](../../../spec/functional/FR-013-borrowed-parse-tree-api.md).
 
+use ix_trace_rs::implements;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::error::{Diagnostic, ParseError};
@@ -374,6 +375,7 @@ fn scan_for_declaration_structure_error(
 /// state, not to decide the structural check itself — that check applies to
 /// every node by default regardless of this list, matching FR-013-AC-10's
 /// rule directly rather than approximating it.
+#[implements("FR-013-AC-10", "FR-013-AC-16")]
 fn is_declaration_node(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
@@ -416,6 +418,7 @@ fn is_declaration_node(node: Node<'_>) -> bool {
 /// on the field value's kind. (TypeScript's `declare module "..."`
 /// ambient-module spelling was not separately verified; see FR-013's "Known
 /// limitations" for why this rule is nonetheless expected to cover it.)
+#[implements("FR-013-AC-10", "FR-013-AC-16")]
 fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
     // Lean marks both the assignment token and the proof term as body.
     if node.kind() == "theorem" {
