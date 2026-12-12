@@ -291,8 +291,8 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 | TC-194 | A glob, quoted, commented, absolute or parent-relative `protected_apparatus` entry is rejected as an invalid plan | Unit | P0 | FR-012-AC-10 | ✅ |
 | TC-195 | A scorer other than the corpus checkout's release `quire-corpus` is rejected | Unit | P0 | FR-012-AC-11 | ✅ |
 | TC-196 | The Lean grammar exposes namespace and theorem names, attributes, and nested comments through the syntax tree | Integration | P2 | FR-013-AC-16 | ✅ |
-| TC-197 | A malformed Lean theorem declaration reports its structural error and retains the tree | Integration | P2 | FR-013-AC-3, FR-013-AC-16 | ✅ |
-| TC-198 | An error inside a parsed Lean proof term is reported by syntax_error only | Integration | P2 | FR-013-AC-10, FR-013-AC-13, FR-013-AC-16 | ✅ |
+| TC-197 | A malformed Lean theorem signature or equation pattern reports its structural error and retains the tree | Integration | P2 | FR-013-AC-3, FR-013-AC-16 | ✅ |
+| TC-198 | An error inside a parsed Lean proof term or equation right-hand side is reported by syntax_error only | Integration | P2 | FR-013-AC-10, FR-013-AC-13, FR-013-AC-16 | ✅ |
 
 ---
 
@@ -379,8 +379,8 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
   crate, whether the crate depends on the fact model, and where classification
   belongs are all read from the crate's own source and `Cargo.toml` rather
   than exercised by a test symbol. FR-013-AC-4's dependency-graph half is the
-  same shape again, verified by `make check-single-grammar`'s `cargo tree`
-  inspection rather than any `#[test]` fn — no compiled Rust test can observe
+  same shape again, verified by the requirement's `cargo tree` inspections
+  rather than any `#[test]` fn — no compiled Rust test can observe
   what a sibling crate failed to link, only what is reachable from inside the
   crate under test.
 - **TC-145's prose stated the opposite of its own test, and every mechanical
