@@ -111,6 +111,7 @@ fn complete_cli_args() -> Vec<String> {
 #[test]
 fn missing_identity_exits_nonzero_with_empty_stdout_and_exact_field() {
     let complete = complete_cli_args();
+    let (pairs, _) = complete.as_chunks::<2>();
     for missing in [
         "--timestamp",
         "--node-version",
@@ -118,8 +119,8 @@ fn missing_identity_exits_nonzero_with_empty_stdout_and_exact_field() {
         "--source-remote",
         "--corpus-remote",
     ] {
-        let args = complete
-            .chunks_exact(2)
+        let args = pairs
+            .iter()
             .filter(|pair| pair[0] != missing)
             .flat_map(|pair| pair.iter().cloned())
             .collect::<Vec<_>>();
