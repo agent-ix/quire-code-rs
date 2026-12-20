@@ -437,7 +437,9 @@ mod tests {
     }
 
     fn without_flag(args: &[String], missing: &str) -> Vec<String> {
-        args.chunks_exact(2)
+        let (pairs, _) = args.as_chunks::<2>();
+        pairs
+            .iter()
             .filter(|pair| pair[0] != missing)
             .flat_map(|pair| pair.iter().cloned())
             .collect()
@@ -493,7 +495,8 @@ mod tests {
         .into_iter()
         .collect::<BTreeMap<_, _>>();
         let mut args = valid_args();
-        for pair in args.chunks_exact_mut(2) {
+        let (pairs, _) = args.as_chunks_mut::<2>();
+        for pair in pairs {
             if let Some(value) = replacements.get(pair[0].as_str()) {
                 pair[1] = value.clone();
             }
