@@ -248,7 +248,8 @@ fn consumer_parses_c_and_walks_the_tree() {
 #[trace("TC-197", "FR-013-AC-1", "FR-013-CON-3")]
 #[test]
 fn consumer_parses_cpp_and_walks_the_tree() {
-    let source = "struct Store { int value; };\nint get_value(const Store &store) { return store.value; }\n";
+    let source =
+        "struct Store { int value; };\nint get_value(const Store &store) { return store.value; }\n";
     let parsed = parse_file(Language::Cpp, "src/store.cpp", source).expect("parses cleanly");
     assert!(parsed.diagnostic().is_none());
     assert_eq!(parsed.root_node().kind(), "translation_unit");
