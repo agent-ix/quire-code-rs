@@ -321,13 +321,13 @@ fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
     let source = "int broken() {\n    auto value = [] { int item = ; return item; };\n    return 0;\n}\nint intact() { return 1; }\n";
     let parsed = parse_file(Language::Cpp, "src/lambda_error.cpp", source)
         .expect("tree-sitter still produces a tree");
+    let sexp = parsed.root_node().to_sexp();
     assert!(parsed.root_node().has_error(), "fixture has a syntax error");
     assert!(parsed.syntax_error().is_some(), "syntax error remains visible");
     assert!(
         parsed.diagnostic().is_none(),
-        "lambda body error must not classify the whole file as structurally broken"
+        "lambda body error must not classify the whole file as structurally broken: {sexp}"
     );
-    let sexp = parsed.root_node().to_sexp();
     assert!(sexp.contains("lambda_expression"), "{sexp}");
     assert!(sexp.contains("function_definition"), "{sexp}");
 }
