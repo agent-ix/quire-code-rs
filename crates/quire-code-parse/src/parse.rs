@@ -403,7 +403,6 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "generator_function"
             | "method_definition"
             | "arrow_function"
-            | "lambda_expression"
             | "class_declaration"
             | "class"
             | "internal_module"
@@ -435,6 +434,7 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
             | "generator_function"
             | "method_definition"
             | "arrow_function"
+            | "lambda_expression"
     ) {
         return None;
     }
