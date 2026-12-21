@@ -316,6 +316,43 @@ fn consumer_walks_raw_cpp_test_macro_calls() {
     }
 }
 
+#[cfg(feature = "cpp")]
+// Namespace-scope GoogleTest syntax is a function definition without an
+// explicit return type, and remains visible as that raw grammar node.
+#[trace("TC-203", "FR-013-AC-1")]
+#[test]
+fn consumer_walks_namespace_scope_cpp_test_macro_definition() {
+    let source = "TEST(Suite, Case) {}\n";
+    let parsed = parse_file(Language::Cpp, "tests/adapter_input.cpp", source).expect("parses");
+    assert!(parsed.diagnostic().is_none());
+    let definition = parsed
+        .root_node()
+        .named_child(0)
+        .expect("one namespace-scope definition");
+    assert_eq!(definition.kind(), "function_definition");
+    assert_eq!(
+        definition
+            .utf8_text(source.as_bytes())
+            .expect("UTF-8 source"),
+        "TEST(Suite, Case) {}"
+    );
+}
+
+#[cfg(feature = "cpp")]
+// A malformed raw test-macro header is a structural diagnostic, even though
+// it has the same namespace-scope function-definition shape when valid.
+#[trace("TC-204", "FR-013-AC-3")]
+#[test]
+fn malformed_namespace_scope_cpp_test_macro_header_is_diagnosed() {
+    let source = "TEST(Suite,, Case) {}\n";
+    let parsed = parse_file(Language::Cpp, "tests/broken_adapter_input.cpp", source)
+        .expect("tree-sitter still produces a tree");
+    assert!(
+        parsed.diagnostic().is_some(),
+        "malformed raw test-macro header must produce a structural diagnostic"
+    );
+}
+
 #[cfg(any(feature = "c", feature = "cpp"))]
 // C-family test-framework macro definitions retain their unexpanded
 // parameter and replacement-list nodes for the consumer to interpret.
@@ -421,6 +458,28 @@ fn malformed_c_family_macro_headers_produce_diagnostics() {
             "malformed C++ macro header must produce a structural diagnostic"
         );
     }
+}
+
+#[cfg(feature = "c")]
+// A C syntax error inside a function body stays body-local, with the syntax
+// error visible and later declarations still walkable.
+#[trace("TC-205", "FR-013-AC-10")]
+#[test]
+fn c_body_local_error_does_not_make_file_structure_unrecoverable() {
+    let source = "int broken() { int value = ; return 0; }\nint intact() { return 1; }\n";
+    let parsed = parse_file(Language::C, "src/body_error.c", source)
+        .expect("tree-sitter still produces a C tree");
+    assert!(parsed.root_node().has_error(), "fixture has a syntax error");
+    assert!(
+        parsed.syntax_error().is_some(),
+        "syntax error remains visible"
+    );
+    assert!(
+        parsed.diagnostic().is_none(),
+        "C function body error must not classify the file as structurally broken"
+    );
+    let sexp = parsed.root_node().to_sexp();
+    assert_eq!(sexp.matches("function_definition").count(), 2, "{sexp}");
 }
 
 #[cfg(feature = "cpp")]
