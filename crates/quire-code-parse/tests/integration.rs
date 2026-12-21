@@ -316,13 +316,120 @@ fn consumer_walks_raw_cpp_test_macro_calls() {
     }
 }
 
+#[cfg(any(feature = "c", feature = "cpp"))]
+// C-family test-framework macro definitions retain their unexpanded
+// parameter and replacement-list nodes for the consumer to interpret.
+#[trace("TC-201", "FR-013-AC-1")]
+#[test]
+fn consumer_walks_raw_c_family_test_macro_definitions_and_bodies() {
+    fn assert_macro_definitions(language: Language, file: &str, source: &str) {
+        let parsed = parse_file(language, file, source).expect("parses macro definitions");
+        assert!(parsed.diagnostic().is_none());
+
+        let mut pending = vec![parsed.root_node()];
+        let mut definitions = Vec::new();
+        while let Some(node) = pending.pop() {
+            if node.kind() == "preproc_function_def" {
+                definitions.push(node);
+            }
+            if node.child_count() > 0 {
+                let mut cursor = node.walk();
+                pending.extend(node.children(&mut cursor));
+            }
+        }
+        definitions.reverse();
+        let expected: [(&str, &[&str]); 6] = [
+            ("TEST", &["Suite", "Name"]),
+            ("TEST_F", &["Fixture", "Name"]),
+            ("TEST_P", &["Suite", "Name"]),
+            ("IGNORE_TEST", &["Suite", "Name"]),
+            ("TEST_GROUP", &["Group"]),
+            ("TEST_GROUP_BASE", &["Group", "Base"]),
+        ];
+        assert_eq!(definitions.len(), expected.len());
+        for (definition, (expected_name, expected_parameters)) in definitions.iter().zip(expected) {
+            let name = definition
+                .child_by_field_name("name")
+                .expect("macro definition has a name");
+            assert_eq!(name.kind(), "identifier");
+            assert_eq!(
+                name.utf8_text(source.as_bytes()).expect("UTF-8 source"),
+                expected_name
+            );
+            let parameters = definition
+                .child_by_field_name("parameters")
+                .expect("function-like macro has parameters");
+            assert_eq!(parameters.kind(), "preproc_params");
+            let mut cursor = parameters.walk();
+            let parameter_text: Vec<_> = parameters
+                .named_children(&mut cursor)
+                .map(|parameter| {
+                    parameter
+                        .utf8_text(source.as_bytes())
+                        .expect("UTF-8 source")
+                })
+                .collect();
+            assert_eq!(parameter_text, expected_parameters);
+            let body = definition
+                .child_by_field_name("value")
+                .expect("macro definition retains its replacement list");
+            assert_eq!(body.kind(), "preproc_arg");
+            let body_text = body.utf8_text(source.as_bytes()).expect("UTF-8 source");
+            assert!(body_text.contains('{'), "{body_text}");
+            assert!(body_text.contains('}'), "{body_text}");
+        }
+    }
+
+    let source = "#define TEST(Suite, Name) void Suite##Name() { int value = 0; }\n\
+        #define TEST_F(Fixture, Name) void Fixture##Name() { int value = 0; }\n\
+        #define TEST_P(Suite, Name) void Suite##Name() { int value = 0; }\n\
+        #define IGNORE_TEST(Suite, Name) void Suite##Name() { int value = 0; }\n\
+        #define TEST_GROUP(Group) struct Group { int value; }\n\
+        #define TEST_GROUP_BASE(Group, Base) struct Group : Base { int value; }\n";
+    #[cfg(feature = "c")]
+    assert_macro_definitions(Language::C, "tests/raw_macro_definitions.c", source);
+    #[cfg(feature = "cpp")]
+    assert_macro_definitions(Language::Cpp, "tests/raw_macro_definitions.cpp", source);
+    #[cfg(not(any(feature = "c", feature = "cpp")))]
+    let _ = assert_macro_definitions;
+}
+
+#[cfg(any(feature = "c", feature = "cpp"))]
+// A malformed function-like macro header is a structural grammar error for
+// each enabled C family route.
+#[trace("TC-202", "FR-013-AC-3")]
+#[test]
+fn malformed_c_family_macro_headers_produce_diagnostics() {
+    #[cfg(feature = "c")]
+    {
+        let source = "#define TEST(, Name) int value\n";
+        let parsed = parse_file(Language::C, "tests/broken_macro.c", source)
+            .expect("tree-sitter still produces a C tree");
+        assert!(
+            parsed.diagnostic().is_some(),
+            "malformed C macro header must produce a structural diagnostic"
+        );
+    }
+
+    #[cfg(feature = "cpp")]
+    {
+        let source = "#define TEST(, Name) int value\n";
+        let parsed = parse_file(Language::Cpp, "tests/broken_macro.cpp", source)
+            .expect("tree-sitter still produces a C++ tree");
+        assert!(
+            parsed.diagnostic().is_some(),
+            "malformed C++ macro header must produce a structural diagnostic"
+        );
+    }
+}
+
 #[cfg(feature = "cpp")]
 // An error inside a lambda's compound body is local to that expression and
 // does not make the containing file's declaration structure unrecoverable.
 #[trace("TC-199", "FR-013-AC-10")]
 #[test]
 fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
-    let source = "int broken() {\n    auto value = [] { int item = ; return item; };\n    return 0;\n}\nint intact() { return 1; }\n";
+    let source = "auto namespace_scope = [] { int namespace_item = ; return namespace_item; };\nint broken() {\n    auto value = [] { int item = ; return item; };\n    return 0;\n}\nint intact() { return 1; }\n";
     let parsed = parse_file(Language::Cpp, "src/lambda_error.cpp", source)
         .expect("tree-sitter still produces a tree");
     let sexp = parsed.root_node().to_sexp();
@@ -335,7 +442,11 @@ fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
         parsed.diagnostic().is_none(),
         "lambda body error must not classify the whole file as structurally broken: {sexp}"
     );
-    assert!(sexp.contains("lambda_expression"), "{sexp}");
+    assert_eq!(
+        sexp.matches("lambda_expression").count(),
+        2,
+        "both namespace-scope and function-scope lambdas stay in the tree: {sexp}"
+    );
     assert!(sexp.contains("function_definition"), "{sexp}");
 }
 
@@ -346,22 +457,21 @@ fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
 fn c_and_cpp_grammar_features_are_independent() {
     use std::process::Command;
 
-    fn dependency_tree(feature: &str) -> String {
-        let output = Command::new(env!("CARGO"))
-            .args([
-                "tree",
-                "--manifest-path",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
-                "--package",
-                "quire-code-parse",
-                "--no-default-features",
-                "--features",
-                feature,
-                "--format",
-                "{p}",
-            ])
-            .output()
-            .expect("cargo tree starts");
+    fn dependency_tree(feature: Option<&str>) -> String {
+        let mut command = Command::new(env!("CARGO"));
+        command.args([
+            "tree",
+            "--manifest-path",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+            "--package",
+            "quire-code-parse",
+            "--format",
+            "{p}",
+        ]);
+        if let Some(feature) = feature {
+            command.args(["--no-default-features", "--features", feature]);
+        }
+        let output = command.output().expect("cargo tree starts");
         assert!(
             output.status.success(),
             "cargo tree failed: {}",
@@ -370,18 +480,28 @@ fn c_and_cpp_grammar_features_are_independent() {
         String::from_utf8(output.stdout).expect("cargo tree output is UTF-8")
     }
 
-    let c_tree = dependency_tree("c");
+    let c_tree = dependency_tree(Some("c"));
     assert!(c_tree.contains("tree-sitter-c v0.24.2"), "{c_tree}");
     assert!(
         !c_tree.contains("tree-sitter-cpp"),
         "C-only feature resolved the C++ grammar: {c_tree}"
     );
 
-    let cpp_tree = dependency_tree("cpp");
+    let cpp_tree = dependency_tree(Some("cpp"));
     assert!(cpp_tree.contains("tree-sitter-cpp v0.23.4"), "{cpp_tree}");
     assert!(
         !cpp_tree.contains("tree-sitter-c v"),
         "C++-only feature resolved the C grammar: {cpp_tree}"
+    );
+
+    let default_tree = dependency_tree(None);
+    assert!(
+        !default_tree.contains("tree-sitter-c v"),
+        "default features resolved the optional C grammar: {default_tree}"
+    );
+    assert!(
+        !default_tree.contains("tree-sitter-cpp"),
+        "default features resolved the optional C++ grammar: {default_tree}"
     );
 }
 
