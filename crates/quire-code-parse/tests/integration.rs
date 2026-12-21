@@ -256,6 +256,128 @@ fn consumer_parses_cpp_and_walks_the_tree() {
     assert!(parsed.root_node().to_sexp().contains("function_definition"));
 }
 
+#[cfg(feature = "cpp")]
+// C++ test-framework invocations remain ordinary raw call nodes for consumers
+// to classify, without this parse layer assigning test semantics to them.
+#[trace("TC-198", "FR-013-AC-1")]
+#[test]
+fn consumer_walks_raw_cpp_test_macro_calls() {
+    let source = "void register_tests() {\n\
+        TEST(Trace, smoke);\n\
+        TEST_F(TraceFixture, fixture_case);\n\
+        TEST_P(TraceSuite, parameter_case);\n\
+        IGNORE_TEST(Trace, disabled_case);\n\
+        TEST_GROUP(TraceGroup);\n\
+        TEST_GROUP_BASE(TraceChild, TraceBase);\n\
+    }\n";
+    let parsed = parse_file(Language::Cpp, "tests/raw_macros.cpp", source).expect("parses");
+    assert!(parsed.diagnostic().is_none());
+
+    let mut pending = vec![parsed.root_node()];
+    let mut calls = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.kind() == "call_expression" {
+            calls.push(node);
+        }
+        if node.child_count() > 0 {
+            let mut cursor = node.walk();
+            pending.extend(node.children(&mut cursor));
+        }
+    }
+    calls.reverse();
+    let expected = [
+        "TEST",
+        "TEST_F",
+        "TEST_P",
+        "IGNORE_TEST",
+        "TEST_GROUP",
+        "TEST_GROUP_BASE",
+    ];
+    assert_eq!(calls.len(), expected.len());
+    for (call, expected_name) in calls.iter().zip(expected) {
+        let function = call
+            .child_by_field_name("function")
+            .expect("call has a function field");
+        assert_eq!(function.kind(), "identifier");
+        assert_eq!(
+            function.utf8_text(source.as_bytes()).expect("UTF-8 source"),
+            expected_name
+        );
+        assert_eq!(
+            call.child_by_field_name("arguments")
+                .expect("call has an argument list")
+                .kind(),
+            "argument_list"
+        );
+    }
+}
+
+#[cfg(feature = "cpp")]
+// An error inside a lambda's compound body is local to that expression and
+// does not make the containing file's declaration structure unrecoverable.
+#[trace("TC-199", "FR-013-AC-10")]
+#[test]
+fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
+    let source = "int broken() {\n    auto value = [] { int item = ; return item; };\n    return 0;\n}\nint intact() { return 1; }\n";
+    let parsed = parse_file(Language::Cpp, "src/lambda_error.cpp", source)
+        .expect("tree-sitter still produces a tree");
+    assert!(parsed.root_node().has_error(), "fixture has a syntax error");
+    assert!(parsed.syntax_error().is_some(), "syntax error remains visible");
+    assert!(
+        parsed.diagnostic().is_none(),
+        "lambda body error must not classify the whole file as structurally broken"
+    );
+    let sexp = parsed.root_node().to_sexp();
+    assert!(sexp.contains("lambda_expression"), "{sexp}");
+    assert!(sexp.contains("function_definition"), "{sexp}");
+}
+
+#[cfg(any(feature = "c", feature = "cpp"))]
+// A single-language Cargo feature resolves only its own grammar dependency.
+#[trace("TC-200", "FR-013-CON-3")]
+#[test]
+fn c_and_cpp_grammar_features_are_independent() {
+    use std::process::Command;
+
+    fn dependency_tree(feature: &str) -> String {
+        let output = Command::new(env!("CARGO"))
+            .args([
+                "tree",
+                "--manifest-path",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+                "--package",
+                "quire-code-parse",
+                "--no-default-features",
+                "--features",
+                feature,
+                "--format",
+                "{p}",
+            ])
+            .output()
+            .expect("cargo tree starts");
+        assert!(
+            output.status.success(),
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("cargo tree output is UTF-8")
+    }
+
+    let c_tree = dependency_tree("c");
+    assert!(c_tree.contains("tree-sitter-c v0.24.2"), "{c_tree}");
+    assert!(
+        !c_tree.contains("tree-sitter-cpp"),
+        "C-only feature resolved the C++ grammar: {c_tree}"
+    );
+
+    let cpp_tree = dependency_tree("cpp");
+    assert!(cpp_tree.contains("tree-sitter-cpp v0.23.4"), "{cpp_tree}");
+    assert!(
+        !cpp_tree.contains("tree-sitter-c v"),
+        "C++-only feature resolved the C grammar: {cpp_tree}"
+    );
+}
+
 #[cfg(feature = "bash")]
 // identical shell input yields a
 // byte-identical tree, and an unclosed function body surfaces as a
