@@ -231,6 +231,30 @@ fn consumer_parses_shell_and_walks_the_tree() {
     assert!(sexp.contains("heredoc_redirect"), "{sexp}");
 }
 
+#[cfg(feature = "c")]
+// The C feature exposes its grammar through the same borrowed parse API.
+#[trace("TC-196", "FR-013-AC-1", "FR-013-CON-3")]
+#[test]
+fn consumer_parses_c_and_walks_the_tree() {
+    let source = "struct Store { int value; };\nint get_value(struct Store *store) { return store->value; }\n";
+    let parsed = parse_file(Language::C, "src/store.c", source).expect("parses cleanly");
+    assert!(parsed.diagnostic().is_none());
+    assert_eq!(parsed.root_node().kind(), "translation_unit");
+    assert!(parsed.root_node().to_sexp().contains("function_definition"));
+}
+
+#[cfg(feature = "cpp")]
+// The C++ feature exposes its grammar through the same borrowed parse API.
+#[trace("TC-197", "FR-013-AC-1", "FR-013-CON-3")]
+#[test]
+fn consumer_parses_cpp_and_walks_the_tree() {
+    let source = "struct Store { int value; };\nint get_value(const Store &store) { return store.value; }\n";
+    let parsed = parse_file(Language::Cpp, "src/store.cpp", source).expect("parses cleanly");
+    assert!(parsed.diagnostic().is_none());
+    assert_eq!(parsed.root_node().kind(), "translation_unit");
+    assert!(parsed.root_node().to_sexp().contains("function_definition"));
+}
+
 #[cfg(feature = "bash")]
 // identical shell input yields a
 // byte-identical tree, and an unclosed function body surfaces as a
