@@ -285,16 +285,16 @@ fn consumer_walks_raw_cpp_test_macro_calls() {
         }
     }
     calls.reverse();
-    let expected = [
-        "TEST",
-        "TEST_F",
-        "TEST_P",
-        "IGNORE_TEST",
-        "TEST_GROUP",
-        "TEST_GROUP_BASE",
+    let expected: [(&str, &[&str]); 6] = [
+        ("TEST", &["Trace", "smoke"]),
+        ("TEST_F", &["TraceFixture", "fixture_case"]),
+        ("TEST_P", &["TraceSuite", "parameter_case"]),
+        ("IGNORE_TEST", &["Trace", "disabled_case"]),
+        ("TEST_GROUP", &["TraceGroup"]),
+        ("TEST_GROUP_BASE", &["TraceChild", "TraceBase"]),
     ];
     assert_eq!(calls.len(), expected.len());
-    for (call, expected_name) in calls.iter().zip(expected) {
+    for (call, (expected_name, expected_arguments)) in calls.iter().zip(expected) {
         let function = call
             .child_by_field_name("function")
             .expect("call has a function field");
@@ -303,12 +303,16 @@ fn consumer_walks_raw_cpp_test_macro_calls() {
             function.utf8_text(source.as_bytes()).expect("UTF-8 source"),
             expected_name
         );
-        assert_eq!(
-            call.child_by_field_name("arguments")
-                .expect("call has an argument list")
-                .kind(),
-            "argument_list"
-        );
+        let arguments = call
+            .child_by_field_name("arguments")
+            .expect("call has an argument list");
+        assert_eq!(arguments.kind(), "argument_list");
+        let mut cursor = arguments.walk();
+        let argument_text: Vec<_> = arguments
+            .named_children(&mut cursor)
+            .map(|argument| argument.utf8_text(source.as_bytes()).expect("UTF-8 source"))
+            .collect();
+        assert_eq!(argument_text, expected_arguments);
     }
 }
 
@@ -323,7 +327,10 @@ fn cpp_lambda_body_error_is_not_a_declaration_structure_error() {
         .expect("tree-sitter still produces a tree");
     let sexp = parsed.root_node().to_sexp();
     assert!(parsed.root_node().has_error(), "fixture has a syntax error");
-    assert!(parsed.syntax_error().is_some(), "syntax error remains visible");
+    assert!(
+        parsed.syntax_error().is_some(),
+        "syntax error remains visible"
+    );
     assert!(
         parsed.diagnostic().is_none(),
         "lambda body error must not classify the whole file as structurally broken: {sexp}"
