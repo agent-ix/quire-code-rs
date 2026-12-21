@@ -347,9 +347,9 @@ fn scan_for_declaration_structure_error(
     if !node.has_error() {
         return None;
     }
-    let is_declaration = is_declaration_node(node);
-    let check_direct_children = is_declaration || !inside_executable_body;
-    let executable_body = is_declaration
+    let has_executable_scope = is_declaration_node(node) || is_cpp_lambda_expression(node);
+    let check_direct_children = has_executable_scope || !inside_executable_body;
+    let executable_body = has_executable_scope
         .then(|| executable_body_field(node))
         .flatten();
     let mut cursor = node.walk();
@@ -357,7 +357,7 @@ fn scan_for_declaration_structure_error(
         if check_direct_children && (child.is_error() || child.is_missing()) {
             return Some(child);
         }
-        let child_inside_body = if is_declaration {
+        let child_inside_body = if has_executable_scope {
             Some(child) == executable_body
         } else {
             inside_executable_body
@@ -367,6 +367,13 @@ fn scan_for_declaration_structure_error(
         }
     }
     None
+}
+
+/// C++ lambdas are expressions, not declarations, but their compound body is
+/// executable code and follows the same body-local error rule.
+#[implements("FR-013-AC-10")]
+fn is_cpp_lambda_expression(node: Node<'_>) -> bool {
+    node.kind() == "lambda_expression"
 }
 
 /// Whether `node` is itself a declaration this rule re-evaluates from
@@ -427,6 +434,7 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
             | "generator_function"
             | "method_definition"
             | "arrow_function"
+            | "lambda_expression"
     ) {
         return None;
     }

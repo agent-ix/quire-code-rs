@@ -22,6 +22,9 @@ python = ["dep:tree-sitter-python"]
 typescript = ["dep:tree-sitter-typescript"]
 # Not a default: shell parsing is opt-in for the consumers that extract shell symbols.
 bash = ["dep:tree-sitter-bash"]
+# C and C++ are opt-in so single-language consumers can omit these grammars.
+c = ["dep:tree-sitter-c"]
+cpp = ["dep:tree-sitter-cpp"]
 
 [dependencies]
 # Re-exported deliberately (see crate docs): re-exporting `tree_sitter` here,
@@ -36,6 +39,8 @@ tree-sitter-rust = { workspace = true, optional = true }
 tree-sitter-typescript = { workspace = true, optional = true }
 tree-sitter-python = { workspace = true, optional = true }
 tree-sitter-bash = { workspace = true, optional = true }
+tree-sitter-c = { workspace = true, optional = true }
+tree-sitter-cpp = { workspace = true, optional = true }
 thiserror = "^2"
 ix-trace-rs = { version = "=0.1.3", git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 

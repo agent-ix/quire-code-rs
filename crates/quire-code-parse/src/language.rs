@@ -31,6 +31,10 @@ pub enum Language {
     Tsx,
     #[cfg(feature = "bash")]
     Bash,
+    #[cfg(feature = "c")]
+    C,
+    #[cfg(feature = "cpp")]
+    Cpp,
 }
 
 impl Language {
@@ -52,6 +56,10 @@ impl Language {
             Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             #[cfg(feature = "bash")]
             Language::Bash => tree_sitter_bash::LANGUAGE.into(),
+            #[cfg(feature = "c")]
+            Language::C => tree_sitter_c::LANGUAGE.into(),
+            #[cfg(feature = "cpp")]
+            Language::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         }
     }
 }
@@ -76,6 +84,10 @@ mod tests {
             Language::Tsx,
             #[cfg(feature = "bash")]
             Language::Bash,
+            #[cfg(feature = "c")]
+            Language::C,
+            #[cfg(feature = "cpp")]
+            Language::Cpp,
         ];
         for language in languages {
             let mut parser = tree_sitter::Parser::new();
@@ -92,7 +104,9 @@ mod tests {
         feature = "rust",
         not(feature = "python"),
         not(feature = "typescript"),
-        not(feature = "bash")
+        not(feature = "bash"),
+        not(feature = "c"),
+        not(feature = "cpp")
     ))]
     #[test]
     fn rust_only_build_has_one_language_variant() {
