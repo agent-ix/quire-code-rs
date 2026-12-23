@@ -519,3 +519,59 @@ fn tc_077_caller_supplied_parses_are_reused_and_change_nothing() {
     assert_eq!(second.edges, expected.edges, "and is stable across runs");
     assert_eq!(second.stats, expected.stats, "including the batch stats");
 }
+
+/// How deep a file nests is its author's choice. A stack overflow aborts the
+/// process, so the extraction runs in a child process, on a thread with the 2 MiB
+/// stack of a worker thread.
+#[trace("TC-207", "FR-007-AC-5")]
+#[test]
+fn a_file_nested_deeper_than_the_stack_is_extracted() {
+    const NAME: &str = "a_file_nested_deeper_than_the_stack_is_extracted";
+    const CHILD: &str = "QUIRE_CODE_RS_CHILD";
+    fn body() {
+        let nested = |head: &str, open: &str, close: &str, tail: &str| {
+            [head, &open.repeat(20_000), &close.repeat(20_000), tail].concat()
+        };
+        for (language, path, text) in [
+            (
+                Language::Rust,
+                "src/deep.rs",
+                nested("fn f() {\n", "{\n", "}\n", "}\nfn after() {}\n"),
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                nested("const x = ", "(", ")", ";\nfunction after() {}\n").replacen("()", "(1)", 1),
+            ),
+            (
+                Language::Python,
+                "src/deep.py",
+                nested("x = ", "[", "]", "\ndef after():\n    pass\n"),
+            ),
+        ] {
+            let file = SourceFile::new("agent-ix", "demo", path, language, text);
+            let parsed = parse_file(&file);
+            assert!(parsed.diagnostics.is_empty(), "{path}");
+            assert!(
+                parsed.facts.iter().any(|fact| fact.simple_name == "after"),
+                "{path}"
+            );
+        }
+    }
+    if std::env::var(CHILD).is_ok() {
+        let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(body);
+        thread.expect("a thread starts").join().expect("it passes");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", NAME, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child starts");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -610,3 +610,143 @@ fn shell_stray_closing_keyword_is_accepted_silently() {
         assert!(parsed.syntax_error().is_none(), "{source:?}");
     }
 }
+
+/// Runs `body` in a child process, on a thread with the 2 MiB stack of a worker
+/// thread, because a stack overflow aborts the whole process.
+#[cfg(any(
+    feature = "rust",
+    feature = "python",
+    feature = "typescript",
+    feature = "c",
+    feature = "cpp"
+))]
+fn on_a_small_stack(test: &str, body: fn()) {
+    const CHILD: &str = "QUIRE_CODE_PARSE_CHILD";
+    if std::env::var(CHILD).is_ok_and(|child| child == test) {
+        let thread = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(body)
+            .expect("a thread starts");
+        thread.join().expect("the body passes");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, test)
+        .output()
+        .expect("the child starts");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(any(
+    feature = "rust",
+    feature = "python",
+    feature = "typescript",
+    feature = "c",
+    feature = "cpp"
+))]
+// an error below more levels than the stack has room for is found
+// like one below three levels.
+#[trace("TC-206", "FR-013-AC-6", "FR-013-AC-3", "FR-013-AC-10")]
+#[test]
+fn an_error_deeper_than_the_stack_does_not_overflow_it() {
+    const LEVELS: usize = 20_000;
+    type Form = (
+        Language,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    fn body() {
+        let forms: &[Form] = &[
+            // Inside a body: no structural error.
+            #[cfg(feature = "rust")]
+            (
+                Language::Rust,
+                "fn f() {\n",
+                "{\n",
+                "let = ;\n",
+                "}\n",
+                "}\n",
+            ),
+            #[cfg(feature = "typescript")]
+            (
+                Language::TypeScript,
+                "function f() {\n",
+                "{\n",
+                "let = ;\n",
+                "}\n",
+                "}\n",
+            ),
+            #[cfg(feature = "c")]
+            (
+                Language::C,
+                "void f(void) {\n",
+                "{\n",
+                "a = = 1;\n",
+                "}\n",
+                "}\n",
+            ),
+            #[cfg(feature = "cpp")]
+            (
+                Language::Cpp,
+                "void f() {\n",
+                "{\n",
+                "a = = 1;\n",
+                "}\n",
+                "}\n",
+            ),
+            // Outside of every body: a structural error.
+            #[cfg(feature = "rust")]
+            (Language::Rust, "", "mod m {\n", "fn (\n", "}\n", ""),
+            #[cfg(feature = "python")]
+            (Language::Python, "x = ", "(\n", "1 = 2\n", ")\n", "\n"),
+            #[cfg(feature = "c")]
+            (Language::C, "", "struct {\n", "int = x;\n", "} y;\n", ""),
+            #[cfg(feature = "cpp")]
+            (
+                Language::Cpp,
+                "",
+                "namespace n {\n",
+                "class { int = ; }\n",
+                "}\n",
+                "",
+            ),
+        ];
+        for (language, head, open, middle, close, tail) in forms {
+            let read = |levels: usize| {
+                let text = [
+                    head,
+                    &*open.repeat(levels),
+                    middle,
+                    &*close.repeat(levels),
+                    tail,
+                ]
+                .concat();
+                let parsed = parse_file(*language, "deep", &text).expect("a tree");
+                let error = parsed.syntax_error().map(|error| error.line());
+                (parsed.diagnostic().map(|found| found.line()), error)
+            };
+            let (structural, any) = read(3);
+            let below = u32::try_from(LEVELS - 3).expect("fits");
+            assert!(any.is_some(), "{language:?} {open:?}");
+            let label = format!("{language:?} {open:?}: {structural:?} {any:?} at three levels");
+            assert_eq!(
+                read(LEVELS),
+                (
+                    structural.map(|line| line + below),
+                    any.map(|line| line + below)
+                ),
+                "{label}"
+            );
+        }
+    }
+    on_a_small_stack("an_error_deeper_than_the_stack_does_not_overflow_it", body);
+}
