@@ -301,7 +301,7 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 | TC-204 | Malformed namespace-scope `TEST(Suite,, Case) {}` produces a structural diagnostic | Integration | P1 | FR-013-AC-3 | ✅ |
 | TC-205 | A body-local syntax error in a C function remains visible without a structural diagnostic | Integration | P1 | FR-013-AC-10 | ✅ |
 | TC-206 | An error below 20,000 levels is found like one below three, on a 2 MiB stack, for Rust, Python, TypeScript, C and C++ | Integration | P0 | FR-013-AC-3, FR-013-AC-6, FR-013-AC-10 | ✅ |
-| TC-207 | Rust, TypeScript and Python files nested 20,000 levels deep keep their facts on a 2 MiB stack | Integration | P0 | FR-007-AC-5 | ✅ |
+| TC-207 | Rust, TypeScript and Python files nested 40,000 levels deep keep their facts on a 2 MiB stack, and a declaration or call below all levels is found at its line, in a time that grows with the length of the file | Integration | P0 | FR-007-AC-5 | ✅ |
 
 ---
 

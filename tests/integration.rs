@@ -528,33 +528,114 @@ fn tc_077_caller_supplied_parses_are_reused_and_change_nothing() {
 fn a_file_nested_deeper_than_the_stack_is_extracted() {
     const NAME: &str = "a_file_nested_deeper_than_the_stack_is_extracted";
     const CHILD: &str = "QUIRE_CODE_RS_CHILD";
+    /// The last text names the declaration or call that stands below the nesting.
+    type Form = (Language, &'static str, [&'static str; 5], &'static str);
     fn body() {
-        let nested = |head: &str, open: &str, close: &str, tail: &str| {
-            [head, &open.repeat(20_000), &close.repeat(20_000), tail].concat()
-        };
-        for (language, path, text) in [
+        const RUST_TAIL: &str = "}\nfn after() {}\n";
+        const TYPESCRIPT_TAIL: &str = "}\nfunction after() {}\n";
+        const PYTHON_TAIL: &str = "\ndef after():\n    pass\n";
+        let forms: &[Form] = &[
+            // head, opening, what stands below all levels, closing, tail
             (
                 Language::Rust,
                 "src/deep.rs",
-                nested("fn f() {\n", "{\n", "}\n", "}\nfn after() {}\n"),
+                ["fn f() {\n", "{\n", "fn below() {}\n", "}\n", RUST_TAIL],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                [
+                    "fn f() {\n",
+                    "{\n",
+                    "trait T { #[test]\nfn below(); }\n",
+                    "}\n",
+                    RUST_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                ["fn f() {\n", "{\n", "below(1);\n", "}\n", RUST_TAIL],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                ["fn f() { below()", ".b.c()", "", "", RUST_TAIL],
+                "below",
             ),
             (
                 Language::TypeScript,
                 "src/deep.ts",
-                nested("const x = ", "(", ")", ";\nfunction after() {}\n").replacen("()", "(1)", 1),
+                [
+                    "function f() {\n",
+                    "{\n",
+                    "class C { below(a: A) {} }\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                [
+                    "function f() {\n",
+                    "{\n",
+                    "below(1);\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                ["function f() { below()", ".b.c()", "", "", TYPESCRIPT_TAIL],
+                "below",
             ),
             (
                 Language::Python,
                 "src/deep.py",
-                nested("x = ", "[", "]", "\ndef after():\n    pass\n"),
+                ["x = ", "[", "below(1)", "]", PYTHON_TAIL],
+                "below",
             ),
-        ] {
-            let file = SourceFile::new("agent-ix", "demo", path, language, text);
-            let parsed = parse_file(&file);
-            assert!(parsed.diagnostics.is_empty(), "{path}");
+        ];
+        for (language, path, [head, open, below, close, tail], name) in forms {
+            let read = |levels: usize| {
+                let (open, close) = (open.repeat(levels), close.repeat(levels));
+                let text = [head, &*open, below, &*close, tail].concat();
+                let line = |name: &str| {
+                    let before = text.find(name).map(|at| &text[..at]);
+                    before.map(|before| before.matches('\n').count() as u32 + 1)
+                };
+                let lines = [name, "after"].map(|name| (name, line(name)));
+                let file = SourceFile::new("agent-ix", "demo", *path, *language, text);
+                let mut fastest = std::time::Duration::MAX;
+                for _ in 0..3 {
+                    let start = std::time::Instant::now();
+                    let parsed = parse_file(&file);
+                    fastest = fastest.min(start.elapsed());
+                    assert!(parsed.diagnostics.is_empty(), "{path}: {below:?}");
+                    for (name, line) in lines {
+                        let fact = parsed.facts.iter().find(|fact| fact.simple_name == name);
+                        let call = parsed.calls.iter().find(|call| call.callee == name);
+                        let found = fact.map(|fact| fact.span.start);
+                        let found = found.or_else(|| call.map(|call| call.line));
+                        assert_eq!(found, line, "{path}: {name} in {below:?}");
+                    }
+                }
+                fastest
+            };
+            // Twenty times the levels take about twenty times as long. A search
+            // from the root for each node, or a second look at the whole callee
+            // for each call of a chain, takes hundreds of times as long.
+            let (short, long) = (read(2_000), read(40_000));
             assert!(
-                parsed.facts.iter().any(|fact| fact.simple_name == "after"),
-                "{path}"
+                long < short * 100,
+                "{path}: {below:?} took {short:?}, then {long:?}"
             );
         }
     }
