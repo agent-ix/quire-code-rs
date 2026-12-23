@@ -20,6 +20,7 @@
 //! when declaration structure is unrecoverable.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use quire_code_parse::tree_sitter::Node;
 
@@ -250,7 +251,7 @@ pub fn parse_file(file: &SourceFile) -> ParsedFile {
     }
 
     let mut walker = Walker {
-        source: file.content.as_bytes(),
+        source: file.content.as_str(),
         config,
         path: &path,
         facts: Vec::new(),
@@ -264,6 +265,7 @@ pub fn parse_file(file: &SourceFile) -> ParsedFile {
         field_types: BTreeMap::new(),
         type_relations: Vec::new(),
         pending_comments: Vec::new(),
+        first_path: (0, None),
     };
     let root_ctx = Context {
         name_parent: file_qualified_name.clone(),
@@ -271,8 +273,10 @@ pub fn parse_file(file: &SourceFile) -> ParsedFile {
         scope: FILE_SCOPE.to_string(),
         owning_type: None,
         in_test: false,
+        in_open_body: false,
+        in_trait_impl: false,
     };
-    walker.walk(root, &root_ctx);
+    walker.walk(root, root_ctx);
     reparent_to_declaring_name(&mut walker.facts);
 
     out.facts.extend(walker.facts);
@@ -300,6 +304,29 @@ struct Context {
     /// Simple name of the type whose body we are inside, for `self`.
     owning_type: Option<String>,
     in_test: bool,
+    /// Whether the nearest enclosing declaration is one whose items inherit its
+    /// visibility (a Rust trait, a TS interface).
+    in_open_body: bool,
+    /// Whether the nearest `impl` block, with no declaration between, is an
+    /// `impl Trait for Type`, as opposed to an inherent `impl Type`.
+    in_trait_impl: bool,
+}
+
+/// What the walk knows about a node from its surroundings. tree-sitter looks for
+/// a parent or a sibling from the root of the tree, so asking a node for them
+/// makes a deep file quadratic.
+#[derive(Clone, Copy)]
+struct Place {
+    parent_kind: &'static str,
+    /// Whether an attribute in the run directly before the node names a test.
+    test_attribute: bool,
+}
+
+/// The children of one node still to visit.
+struct Frame<'a> {
+    siblings: std::vec::IntoIter<Node<'a>>,
+    place: Place,
+    ctx: Rc<Context>,
 }
 
 /// Parse `file` through the shared parse layer (PLAT-849) rather than this
@@ -321,7 +348,7 @@ fn parse_tree(
 }
 
 struct Walker<'a> {
-    source: &'a [u8],
+    source: &'a str,
     config: &'static LanguageConfig,
     path: &'a str,
     facts: Vec<CodeFact>,
@@ -340,161 +367,197 @@ struct Walker<'a> {
     /// belongs to the declaration it introduces (#14), and it has to survive
     /// recursion because `export class C {}` puts a wrapper between them.
     pending_comments: Vec<usize>,
+    /// Byte offset where the last searched callee ends, and of the first `::` in
+    /// it.
+    first_path: (usize, Option<usize>),
 }
 
 impl<'a> Walker<'a> {
-    /// Walk `node` in `ctx`, emitting facts and collecting the inputs the
+    /// Walk below `root` in `ctx`, emitting facts and collecting the inputs the
     /// FR-008 solver needs.
-    fn walk(&mut self, node: Node<'a>, ctx: &Context) {
-        let mut cursor = node.walk();
-        let children: Vec<Node<'a>> = node.children(&mut cursor).collect();
-
-        for child in children {
-            let kind = child.kind();
-
-            if self.config.is_comment(kind) || self.config.is_attribute(kind) {
-                // An *inner* annotation describes the thing it is written
-                // inside, not the declaration that happens to follow it: a
-                // module doc comment at the top of a file belongs to the file
-                // even when a struct is the next item.
-                if !is_inner_annotation(child.utf8_text(self.source).unwrap_or("")) {
-                    self.pending_comments.push(self.comments.len());
-                }
-                self.record_comment(child, &ctx.contain_parent, ctx.in_test);
+    ///
+    /// The open nodes are kept on the heap: how deep a file nests is its author's
+    /// choice, and a call per level would overflow the stack.
+    fn walk(&mut self, root: Node<'a>, ctx: Context) {
+        let open = |node: Node<'a>, ctx| {
+            let mut cursor = node.walk();
+            let children: Vec<_> = node.children(&mut cursor).collect();
+            Frame {
+                siblings: children.into_iter(),
+                place: Place {
+                    parent_kind: node.kind(),
+                    test_attribute: false,
+                },
+                ctx,
+            }
+        };
+        let mut frames = vec![open(root, Rc::new(ctx))];
+        while let Some(frame) = frames.last_mut() {
+            let Some(child) = frame.siblings.next() else {
+                // An annotation run introduces the next declaration *in this
+                // frame*. A comment left over when the frame ends introduced
+                // nothing, and letting it survive handed the trailing comment
+                // inside one function to the next function declared after it — a
+                // verification claim attributed to a test that does not carry it.
+                self.pending_comments.clear();
+                frames.pop();
                 continue;
-            }
-
-            if self.config.is_import(kind) {
-                self.record_import(child);
-                // Fall through: an export statement can also wrap a declaration,
-                // and it is transparent to a leading comment — `export class C`
-                // is still introduced by the comment above the `export`.
-            }
-
-            if self.config.is_string(kind) {
-                // Never harvested (FR-005-AC-4), and holds no declarations.
-                continue;
-            }
-
-            if self.config.binding_nodes.contains(&kind) {
-                self.record_binding(child, ctx);
-            }
-
-            if self.config.call_nodes.contains(&kind) {
-                self.record_call(child, ctx);
-            }
-
-            if self.config.field_nodes.contains(&kind) {
-                self.record_field(child, ctx);
-            }
-
-            match self.config.decl_for_node(child) {
-                Some(decl) => {
-                    let (segment, simple_name) = self.segment_for(child, decl, &ctx.name_parent);
-                    let qualified = child_name(&ctx.name_parent, &segment);
-                    let span = span_of(child);
-                    let is_test = ctx.in_test || self.looks_like_test(child, &simple_name);
-
-                    let visibility = self.visibility_of(child, &simple_name);
-                    let signature = if decl.object_type == ObjectType::Function {
-                        self.signature_of(child)
-                    } else {
-                        None
-                    };
-
-                    for index in std::mem::take(&mut self.pending_comments) {
-                        self.comments[index].owner = qualified.clone();
-                        self.comments[index].owner_is_test = is_test;
-                    }
-
-                    self.facts.push(CodeFact {
-                        object_type: decl.object_type,
-                        kind: decl.kind,
-                        qualified_name: qualified.clone(),
-                        simple_name: simple_name.clone(),
-                        path: self.path.to_string(),
-                        span,
-                        parent: Some(ctx.contain_parent.to_string()),
-                        visibility,
-                        signature,
-                    });
-
-                    let mut next = Context {
-                        name_parent: if decl.names_children {
-                            qualified.clone()
-                        } else {
-                            ctx.name_parent.clone()
-                        },
-                        contain_parent: qualified.clone(),
-                        scope: ctx.scope.clone(),
-                        owning_type: ctx.owning_type.clone(),
-                        in_test: is_test,
-                    };
-
-                    if decl.object_type == ObjectType::Function {
-                        // A callable opens a scope. The key pairs its name with
-                        // its start line, so two same-named callables in one
-                        // file stay distinct.
-                        next.scope = format!("{simple_name}@{}", span.start);
-                        if let Some(owner) = &ctx.owning_type {
-                            self.enclosing_types
-                                .insert(next.scope.clone(), owner.clone());
-                        }
-                        self.record_signature(child, &qualified);
-                        self.record_parameters(child, &next.scope);
-                    }
-
-                    if decl.object_type == ObjectType::Type {
-                        next.owning_type = Some(simple_name.clone());
-                        self.record_type_relations(child, &simple_name);
-                    }
-
-                    self.walk(child, &next);
-                }
-                None => {
-                    // The annotation run ended against something that is not a
-                    // declaration, so it introduces nothing and keeps the owner
-                    // it was recorded with — unless the node is a transparent
-                    // wrapper, which introduces the declaration inside it.
-                    // Anonymous nodes are the grammar's keywords and
-                    // punctuation — the `export` token itself among them. They
-                    // end no annotation run, or `export class C {}` would lose
-                    // the comment above it to its own keyword. They also hold no
-                    // declarations, so there is nothing below them to walk.
-                    if !child.is_named() {
-                        continue;
-                    }
-                    if !self.config.is_import(kind) {
-                        self.pending_comments.clear();
-                    }
-                    // Not a declaration in this language's config. Rust `impl`
-                    // blocks land here deliberately: FR-002 names a method by
-                    // its implementing type, so the impl contributes a name
-                    // segment without becoming a fact of its own.
-                    match self.impl_type_segment(child) {
-                        Some(impl_type) => {
-                            self.record_impl_trait(child, &impl_type);
-                            let next = Context {
-                                name_parent: child_name(&ctx.name_parent, &impl_type),
-                                contain_parent: ctx.contain_parent.clone(),
-                                scope: ctx.scope.clone(),
-                                owning_type: Some(impl_type),
-                                in_test: ctx.in_test,
-                            };
-                            self.walk(child, &next);
-                        }
-                        None => self.walk(child, ctx),
-                    }
-                }
+            };
+            let (place, ctx) = (frame.place, Rc::clone(&frame.ctx));
+            frame.place.test_attribute = self.config.is_attribute(child.kind())
+                && (place.test_attribute
+                    || self.text(child).is_some_and(|text| text.contains("test")));
+            if let Some(inner) = self.visit(child, place, &ctx) {
+                frames.push(open(child, inner));
             }
         }
+    }
 
-        // An annotation run introduces the next declaration *in this frame*. A
-        // comment left over when the frame ends introduced nothing, and letting
-        // it survive handed the trailing comment inside one function to the next
-        // function declared after it — a verification claim attributed to a test
-        // that does not carry it.
-        self.pending_comments.clear();
+    /// Read `child` in `ctx`. Returns the context for its own children, or `None`
+    /// when nothing below it is read.
+    fn visit(&mut self, child: Node<'a>, place: Place, ctx: &Rc<Context>) -> Option<Rc<Context>> {
+        let kind = child.kind();
+
+        if self.config.is_comment(kind) || self.config.is_attribute(kind) {
+            // An *inner* annotation describes the thing it is written
+            // inside, not the declaration that happens to follow it: a
+            // module doc comment at the top of a file belongs to the file
+            // even when a struct is the next item.
+            if !is_inner_annotation(self.text(child).unwrap_or("")) {
+                self.pending_comments.push(self.comments.len());
+            }
+            self.record_comment(child, &ctx.contain_parent, ctx.in_test);
+            return None;
+        }
+
+        if self.config.is_import(kind) {
+            self.record_import(child);
+            // Fall through: an export statement can also wrap a declaration,
+            // and it is transparent to a leading comment — `export class C`
+            // is still introduced by the comment above the `export`.
+        }
+
+        if self.config.is_string(kind) {
+            // Never harvested (FR-005-AC-4), and holds no declarations.
+            return None;
+        }
+
+        if self.config.binding_nodes.contains(&kind) {
+            self.record_binding(child, ctx);
+        }
+
+        if self.config.call_nodes.contains(&kind) {
+            self.record_call(child, ctx);
+        }
+
+        if self.config.field_nodes.contains(&kind) {
+            self.record_field(child, ctx);
+        }
+
+        match self.config.decl_for_node(child) {
+            Some(decl) => {
+                let (segment, simple_name) = self.segment_for(child, decl, &ctx.name_parent);
+                let qualified = child_name(&ctx.name_parent, &segment);
+                let span = span_of(child);
+                let is_test = ctx.in_test || looks_like_test(place, &simple_name);
+
+                let visibility = self.visibility_of(child, &simple_name, place, ctx);
+                let signature = if decl.object_type == ObjectType::Function {
+                    self.signature_of(child)
+                } else {
+                    None
+                };
+
+                for index in std::mem::take(&mut self.pending_comments) {
+                    self.comments[index].owner = qualified.clone();
+                    self.comments[index].owner_is_test = is_test;
+                }
+
+                self.facts.push(CodeFact {
+                    object_type: decl.object_type,
+                    kind: decl.kind,
+                    qualified_name: qualified.clone(),
+                    simple_name: simple_name.clone(),
+                    path: self.path.to_string(),
+                    span,
+                    parent: Some(ctx.contain_parent.to_string()),
+                    visibility,
+                    signature,
+                });
+
+                let mut next = Context {
+                    name_parent: if decl.names_children {
+                        qualified.clone()
+                    } else {
+                        ctx.name_parent.clone()
+                    },
+                    contain_parent: qualified.clone(),
+                    scope: ctx.scope.clone(),
+                    owning_type: ctx.owning_type.clone(),
+                    in_test: is_test,
+                    in_open_body: self.config.visibility_inheriting_nodes.contains(&kind),
+                    in_trait_impl: false,
+                };
+
+                if decl.object_type == ObjectType::Function {
+                    // A callable opens a scope. The key pairs its name with
+                    // its start line, so two same-named callables in one
+                    // file stay distinct.
+                    next.scope = format!("{simple_name}@{}", span.start);
+                    if let Some(owner) = &ctx.owning_type {
+                        self.enclosing_types
+                            .insert(next.scope.clone(), owner.clone());
+                    }
+                    self.record_signature(child, &qualified);
+                    self.record_parameters(child, &next.scope);
+                }
+
+                if decl.object_type == ObjectType::Type {
+                    next.owning_type = Some(simple_name.clone());
+                    self.record_type_relations(child, &simple_name);
+                }
+
+                Some(Rc::new(next))
+            }
+            None => {
+                // The annotation run ended against something that is not a
+                // declaration, so it introduces nothing and keeps the owner
+                // it was recorded with — unless the node is a transparent
+                // wrapper, which introduces the declaration inside it.
+                // Anonymous nodes are the grammar's keywords and
+                // punctuation — the `export` token itself among them. They
+                // end no annotation run, or `export class C {}` would lose
+                // the comment above it to its own keyword. They also hold no
+                // declarations, so there is nothing below them to walk.
+                if !child.is_named() {
+                    return None;
+                }
+                if !self.config.is_import(kind) {
+                    self.pending_comments.clear();
+                }
+                // Not a declaration in this language's config. Rust `impl`
+                // blocks land here deliberately: FR-002 names a method by
+                // its implementing type, so the impl contributes a name
+                // segment without becoming a fact of its own.
+                if kind != "impl_item" {
+                    return Some(Rc::clone(ctx));
+                }
+                let mut next = Context {
+                    in_trait_impl: child.child_by_field_name("trait").is_some(),
+                    ..Context::clone(ctx)
+                };
+                if let Some(impl_type) = self.impl_type_segment(child) {
+                    self.record_impl_trait(child, &impl_type);
+                    next.name_parent = child_name(&ctx.name_parent, &impl_type);
+                    next.owning_type = Some(impl_type);
+                }
+                Some(Rc::new(next))
+            }
+        }
+    }
+
+    fn text(&self, node: Node<'a>) -> Option<&'a str> {
+        self.source.get(node.byte_range())
     }
 
     /// Record a local binding and where its type comes from (FR-008).
@@ -506,7 +569,7 @@ impl<'a> Walker<'a> {
         else {
             return;
         };
-        let Ok(name) = name_node.utf8_text(self.source) else {
+        let Some(name) = self.text(name_node) else {
             return;
         };
         if name.is_empty() || !is_plain_identifier(name) {
@@ -555,11 +618,11 @@ impl<'a> Walker<'a> {
 
         if self.config.call_nodes.contains(&kind) {
             let function = value.child_by_field_name("function")?;
-            let text = function.utf8_text(self.source).ok()?;
+            let text = self.text(function)?;
 
             // `Store::new(…)` / `Store()` — a constructor by convention when the
             // callee's leading segment is type-cased.
-            if let Some((head, tail)) = split_call_path(text) {
+            if let Some((head, tail)) = split_call_path(text, |head| head.contains("::")) {
                 if starts_uppercase(head) && (tail == "new" || tail.is_empty()) {
                     return Some(TypeSource::Constructor(head.to_string()));
                 }
@@ -587,8 +650,8 @@ impl<'a> Walker<'a> {
                 .child_by_field_name("field")
                 .or_else(|| value.child_by_field_name("attribute"))
                 .or_else(|| value.child_by_field_name("property"))?;
-            let object_text = object.utf8_text(self.source).ok()?;
-            let field_text = field.utf8_text(self.source).ok()?;
+            let object_text = self.text(object)?;
+            let field_text = self.text(field)?;
             if is_plain_identifier(object_text) && is_plain_identifier(field_text) {
                 return Some(TypeSource::FieldAccess {
                     receiver: object_text.to_string(),
@@ -599,7 +662,7 @@ impl<'a> Walker<'a> {
         }
 
         // `let b = a;`
-        let text = value.utf8_text(self.source).ok()?;
+        let text = self.text(value)?;
         if is_plain_identifier(text) && !starts_uppercase(text) {
             return Some(TypeSource::Copy(text.to_string()));
         }
@@ -611,13 +674,25 @@ impl<'a> Walker<'a> {
         let Some(function) = node.child_by_field_name("function") else {
             return;
         };
-        let Ok(text) = function.utf8_text(self.source) else {
+        let Some(text) = self.text(function) else {
             return;
         };
         let line = node.start_position().row as u32 + 1;
 
-        match split_call_path(text) {
-            Some((receiver, method)) if !method.is_empty() => {
+        // The callee of a chain holds the callees of all calls before it and is
+        // visited first. A callee never starts before an earlier one, so a search
+        // also answers for each callee inside the searched one, up to the `::`.
+        let std::ops::Range { start, end } = function.byte_range();
+        let (searched_to, first_path) = &mut self.first_path;
+        let holds_path = |head: &str| {
+            if *searched_to < end || first_path.is_some_and(|at| at < start) {
+                *searched_to = end;
+                *first_path = text.find("::").map(|at| start + at);
+            }
+            first_path.is_some_and(|at| head.get(at - start..).is_some())
+        };
+        match split_call_path(text, holds_path) {
+            Some((receiver, method)) => {
                 self.calls.push(CallSite {
                     caller: ctx.contain_parent.clone(),
                     scope: ctx.scope.clone(),
@@ -626,7 +701,7 @@ impl<'a> Walker<'a> {
                     line,
                 });
             }
-            _ => {
+            None => {
                 if is_plain_identifier(text) {
                     self.calls.push(CallSite {
                         caller: ctx.contain_parent.clone(),
@@ -676,22 +751,16 @@ impl<'a> Walker<'a> {
                     // confidence 0.7 where the source supports 0.9, which reads
                     // downstream as Python dependencies being systematically
                     // weaker than identical ones elsewhere (#19).
-                    let mut child = param.named_child(0);
-                    while let Some(candidate) = child {
-                        if candidate.kind() == "identifier"
-                            && Some(candidate.id()) != type_node.map(|t| t.id())
-                        {
-                            return Some(candidate);
-                        }
-                        child = candidate.next_named_sibling();
-                    }
-                    None
+                    let mut cursor = param.walk();
+                    let name = param.named_children(&mut cursor).find(|candidate| {
+                        candidate.kind() == "identifier" && Some(*candidate) != type_node
+                    });
+                    name
                 });
             if let (Some(name_node), Some(type_node)) = (name_node, type_node) {
-                if let (Ok(name), Some(type_name)) = (
-                    name_node.utf8_text(self.source),
-                    self.simple_type_name(type_node),
-                ) {
+                if let (Some(name), Some(type_name)) =
+                    (self.text(name_node), self.simple_type_name(type_node))
+                {
                     if is_plain_identifier(name) {
                         self.bindings.push(RawBinding {
                             scope: scope.to_string(),
@@ -716,7 +785,7 @@ impl<'a> Walker<'a> {
             return;
         };
         if let (Some(name_node), Some(type_name)) = (name_node, self.simple_type_name(type_node)) {
-            if let Ok(name) = name_node.utf8_text(self.source) {
+            if let Some(name) = self.text(name_node) {
                 if is_plain_identifier(name) {
                     self.field_types
                         .insert((owner.clone(), name.to_string()), type_name);
@@ -805,17 +874,23 @@ impl<'a> Walker<'a> {
     /// Every branch is keyed off the language's `VisibilityStyle` rather than
     /// off `Language`, so a new language declares how it spells visibility in
     /// `lang.rs` and this stays untouched (FR-009-CON-2).
-    fn visibility_of(&self, node: Node<'a>, simple_name: &str) -> Visibility {
+    fn visibility_of(
+        &self,
+        node: Node<'a>,
+        simple_name: &str,
+        place: Place,
+        ctx: &Context,
+    ) -> Visibility {
         match self.config.visibility_style {
-            VisibilityStyle::RustModifier => self.rust_visibility(node),
-            VisibilityStyle::TypeScriptExport => self.typescript_visibility(node),
+            VisibilityStyle::RustModifier => self.rust_visibility(node, ctx),
+            VisibilityStyle::TypeScriptExport => self.typescript_visibility(node, place, ctx),
             VisibilityStyle::PythonUnderscore => python_visibility(simple_name),
         }
     }
 
     /// Rust: an explicit `pub`/`pub(…)` modifier, else the enclosing trait's
     /// visibility, else private.
-    fn rust_visibility(&self, node: Node<'a>) -> Visibility {
+    fn rust_visibility(&self, node: Node<'a>, ctx: &Context) -> Visibility {
         if let Some(text) = self.visibility_modifier_text(node) {
             // `pub` alone is unrestricted; every parenthesized form —
             // `pub(crate)`, `pub(super)`, `pub(in path)` — restricts to the
@@ -831,31 +906,15 @@ impl<'a> Walker<'a> {
         // same holds for the items of a trait `impl` — a caller reaches them
         // through the trait, so treating them as private would under-report a
         // change that dependents really do see.
-        if self.has_visibility_inheriting_ancestor(node) || self.in_trait_impl(node) {
+        if ctx.in_open_body || ctx.in_trait_impl {
             return Visibility::Public;
         }
         Visibility::Private
     }
 
-    /// Whether the node sits inside an `impl Trait for Type` block, as opposed
-    /// to an inherent `impl Type` block.
-    fn in_trait_impl(&self, node: Node<'a>) -> bool {
-        let mut current = node.parent();
-        while let Some(ancestor) = current {
-            if ancestor.kind() == "impl_item" {
-                return ancestor.child_by_field_name("trait").is_some();
-            }
-            if self.config.decl_for_node(ancestor).is_some() {
-                return false;
-            }
-            current = ancestor.parent();
-        }
-        false
-    }
-
     /// TypeScript/TSX: a class member's accessibility modifier, else `export`
     /// on the declaration, else private.
-    fn typescript_visibility(&self, node: Node<'a>) -> Visibility {
+    fn typescript_visibility(&self, node: Node<'a>, place: Place, ctx: &Context) -> Visibility {
         // `#name` is hard-private regardless of position.
         if let Some(name) = node.child_by_field_name("name") {
             if name.kind() == "private_property_identifier" {
@@ -871,10 +930,11 @@ impl<'a> Walker<'a> {
         }
         // A member of a class or interface body with no modifier is public;
         // the body's own declaration governs whether the type escapes.
-        if self.is_type_member(node) || self.has_visibility_inheriting_ancestor(node) {
-            return Visibility::Public;
-        }
-        if is_exported(node) {
+        let is_type_member = matches!(
+            place.parent_kind,
+            "class_body" | "interface_body" | "object_type"
+        );
+        if is_type_member || ctx.in_open_body || place.parent_kind == "export_statement" {
             return Visibility::Public;
         }
         Visibility::Private
@@ -885,40 +945,12 @@ impl<'a> Walker<'a> {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if self.config.visibility_nodes.contains(&child.kind()) {
-                if let Ok(text) = child.utf8_text(self.source) {
+                if let Some(text) = self.text(child) {
                     return Some(text.trim());
                 }
             }
         }
         None
-    }
-
-    /// Whether the declaration sits inside a body whose items inherit the
-    /// enclosing declaration's visibility (a Rust trait, a TS interface).
-    fn has_visibility_inheriting_ancestor(&self, node: Node<'a>) -> bool {
-        let mut current = node.parent();
-        while let Some(ancestor) = current {
-            if self
-                .config
-                .visibility_inheriting_nodes
-                .contains(&ancestor.kind())
-            {
-                return true;
-            }
-            if self.config.decl_for_node(ancestor).is_some() {
-                // A nearer declaration governs; stop before crossing it.
-                return false;
-            }
-            current = ancestor.parent();
-        }
-        false
-    }
-
-    /// Whether the node is declared directly in a class or interface body.
-    fn is_type_member(&self, node: Node<'a>) -> bool {
-        node.parent()
-            .map(|p| matches!(p.kind(), "class_body" | "interface_body" | "object_type"))
-            .unwrap_or(false)
     }
 
     /// Render a callable's normalized signature (FR-009).
@@ -975,7 +1007,7 @@ impl<'a> Walker<'a> {
             } else {
                 None
             })
-            .and_then(|n| n.utf8_text(self.source).ok())
+            .and_then(|n| self.text(n))
             .map(str::trim);
 
         if matches!(name, Some("self" | "cls" | "this")) {
@@ -995,9 +1027,7 @@ impl<'a> Walker<'a> {
         name.filter(|n| !n.is_empty())
             .map(collapse_whitespace)
             .or_else(|| {
-                param
-                    .utf8_text(self.source)
-                    .ok()
+                self.text(param)
                     .map(str::trim)
                     .filter(|text| !text.is_empty())
                     .map(collapse_whitespace)
@@ -1019,7 +1049,7 @@ impl<'a> Walker<'a> {
     /// A declared type's source text with its annotation punctuation stripped
     /// and every whitespace run collapsed (FR-009-AC-6).
     fn normalized_type_text(&self, node: Node<'a>) -> Option<String> {
-        let text = node.utf8_text(self.source).ok()?;
+        let text = self.text(node)?;
         let text = text.trim();
         let text = text
             .strip_prefix("->")
@@ -1035,7 +1065,7 @@ impl<'a> Walker<'a> {
     }
 
     fn simple_type_name(&self, node: Node<'a>) -> Option<String> {
-        let text = node.utf8_text(self.source).ok()?;
+        let text = self.text(node)?;
         simplify_type(text)
     }
 
@@ -1048,7 +1078,7 @@ impl<'a> Walker<'a> {
     ) -> (String, String) {
         for field in self.config.name_fields {
             if let Some(name_node) = node.child_by_field_name(field) {
-                if let Ok(text) = name_node.utf8_text(self.source) {
+                if let Some(text) = self.text(name_node) {
                     if !text.is_empty() {
                         return (text.to_string(), text.to_string());
                     }
@@ -1074,7 +1104,7 @@ impl<'a> Walker<'a> {
             return None;
         }
         let type_node = node.child_by_field_name("type")?;
-        let text = type_node.utf8_text(self.source).ok()?;
+        let text = self.text(type_node)?;
         // Strip generic arguments so `Store<T>` and `Store` name one type.
         let base = text.split('<').next().unwrap_or(text).trim();
         if base.is_empty() {
@@ -1084,33 +1114,8 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Whether a declaration is recognized as a test by its language's
-    /// convention (FR-005-AC-8).
-    fn looks_like_test(&self, node: Node<'a>, simple_name: &str) -> bool {
-        if simple_name.starts_with("test_")
-            || simple_name.starts_with("test") && simple_name.len() > 4
-        {
-            return true;
-        }
-        // Rust: a `#[test]` or `#[tokio::test]` attribute precedes the item.
-        let mut sibling = node.prev_sibling();
-        while let Some(prev) = sibling {
-            if self.config.is_attribute(prev.kind()) {
-                if let Ok(text) = prev.utf8_text(self.source) {
-                    if text.contains("test") {
-                        return true;
-                    }
-                }
-                sibling = prev.prev_sibling();
-                continue;
-            }
-            break;
-        }
-        false
-    }
-
     fn record_comment(&mut self, node: Node<'a>, owner: &str, owner_is_test: bool) {
-        if let Ok(text) = node.utf8_text(self.source) {
+        if let Some(text) = self.text(node) {
             self.comments.push(CommentText {
                 text: text.to_string(),
                 line: node.start_position().row as u32 + 1,
@@ -1120,13 +1125,18 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The names and strings of one import or export statement. A statement inside
+    /// it records its own when the walk comes to it.
     fn record_import(&mut self, node: Node<'a>) {
         let line = node.start_position().row as u32 + 1;
         let mut cursor = node.walk();
         let mut stack: Vec<Node<'a>> = node.children(&mut cursor).collect();
         while let Some(child) = stack.pop() {
+            if self.config.is_import(child.kind()) {
+                continue;
+            }
             if self.config.is_string(child.kind()) {
-                if let Ok(text) = child.utf8_text(self.source) {
+                if let Some(text) = self.text(child) {
                     let specifier = text.trim_matches(['"', '\'', '`'].as_slice());
                     if !specifier.is_empty() {
                         self.imports.push((specifier.to_string(), line));
@@ -1139,7 +1149,7 @@ impl<'a> Walker<'a> {
                 child.kind(),
                 "scoped_identifier" | "identifier" | "dotted_name" | "relative_import"
             ) {
-                if let Ok(text) = child.utf8_text(self.source) {
+                if let Some(text) = self.text(child) {
                     if !text.is_empty() {
                         self.imports.push((text.to_string(), line));
                     }
@@ -1159,12 +1169,21 @@ fn span_of(node: Node<'_>) -> LineSpan {
     }
 }
 
+/// Whether a declaration is recognized as a test by its language's convention
+/// (FR-005-AC-8): its name, or in Rust a `#[test]` or `#[tokio::test]` before it.
+fn looks_like_test(place: Place, simple_name: &str) -> bool {
+    simple_name.starts_with("test_")
+        || simple_name.starts_with("test") && simple_name.len() > 4
+        || place.test_attribute
+}
+
 /// Whether `text` is a single bare identifier — no dots, no calls, no operators.
 fn is_plain_identifier(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    !text.is_empty() && text.chars().all(is_identifier_char)
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
 }
 
 fn starts_uppercase(text: &str) -> bool {
@@ -1176,23 +1195,25 @@ fn starts_uppercase(text: &str) -> bool {
 /// Only the *last* separator matters: `a.b.c()` has receiver `b`, because that
 /// is the expression the receiver's type must be recovered for. A leading
 /// `self.` is kept, since `self` is a resolvable receiver.
-fn split_call_path(text: &str) -> Option<(&str, &str)> {
-    let (head, tail) = match text.rfind("::") {
-        Some(idx) => (&text[..idx], &text[idx + 2..]),
-        None => {
-            let idx = text.rfind('.')?;
-            (&text[..idx], &text[idx + 1..])
-        }
-    };
-    if !is_plain_identifier(tail) {
-        return None;
-    }
+///
+/// `holds_path` says whether the text before the last `.` has a `::` in it.
+fn split_call_path(text: &str, holds_path: impl FnOnce(&str) -> bool) -> Option<(&str, &str)> {
+    // The callee of a chain holds all calls before it, so only its end is read
+    // unless both names there are plain.
+    let before = text.trim_end_matches(is_identifier_char);
+    let tail = &text[before.len()..];
+    let path = before.strip_suffix("::");
+    let head = path.or_else(|| before.strip_suffix('.'))?;
     // Take the innermost segment of the receiver path.
     let receiver = head
         .rsplit(['.', ':'])
         .find(|segment| !segment.is_empty())
         .unwrap_or(head);
-    if !is_plain_identifier(receiver) {
+    if tail.is_empty() || !is_plain_identifier(receiver) {
+        return None;
+    }
+    // `a::b.c()`: the last `::` separates, and `b.c` is no name.
+    if path.is_none() && holds_path(head) {
         return None;
     }
     Some((receiver, tail))
@@ -1223,13 +1244,6 @@ fn python_visibility(simple_name: &str) -> Visibility {
     Visibility::Public
 }
 
-/// Whether a TypeScript declaration is wrapped in an `export` statement.
-fn is_exported(node: Node<'_>) -> bool {
-    node.parent()
-        .map(|parent| parent.kind() == "export_statement")
-        .unwrap_or(false)
-}
-
 fn simplify_type(text: &str) -> Option<String> {
     let mut current = text.trim();
     current = current
@@ -1241,7 +1255,9 @@ fn simplify_type(text: &str) -> Option<String> {
         current = current.trim_start_matches(prefix).trim();
     }
 
-    // Unwrap a single generic layer at a time.
+    // Unwrap a single generic layer at a time. The first one holds all others, so
+    // the search for a comma in it answers for them.
+    let mut has_comma = None;
     while let Some(open) = current.find('<') {
         let close = current.rfind('>')?;
         if close < open {
@@ -1250,7 +1266,7 @@ fn simplify_type(text: &str) -> Option<String> {
         let outer = current[..open].trim();
         let inner = current[open + 1..close].trim();
         // A multi-argument generic is ambiguous; refuse rather than pick one.
-        if inner.contains(',') {
+        if *has_comma.get_or_insert_with(|| inner.contains(',')) {
             return simplify_bare(outer);
         }
         if inner.is_empty() {
@@ -1968,6 +1984,67 @@ impl Persist for Store {
         assert_eq!(
             comment.owner, "agent-ix/quire-code-rs/src/lib.rs",
             "a module doc belongs to the module, not to the next item"
+        );
+    }
+
+    // an attribute that names a test marks the item after its run, and no other.
+    #[trace("TC-072", "FR-005-AC-8")]
+    #[test]
+    fn a_test_attribute_marks_only_the_item_it_precedes() {
+        let marked = |source: &str| -> Vec<bool> {
+            let parsed = rust(source);
+            let comments = parsed.comments.iter();
+            comments
+                .filter(|comment| comment.text.starts_with("//"))
+                .map(|comment| comment.owner_is_test)
+                .collect()
+        };
+        assert_eq!(
+            marked("/// a\n#[test]\n#[ignore]\nfn a() {}\n/// b\nfn b() {}\n"),
+            [true, false]
+        );
+        assert_eq!(marked("/// a\n#[ignore]\nfn a() {}\n"), [false]);
+        assert_eq!(
+            marked("/// a\n#[test]\nconst A: u8 = 1;\nfn b() {\n    // b\n}\n"),
+            [false, false]
+        );
+    }
+
+    // a receiver behind a path is no name, so its call is no call site.
+    #[trace("TC-045", "FR-008-CON-1")]
+    #[test]
+    fn a_receiver_behind_a_path_yields_no_call_site() {
+        let sites = |source: &str| -> Vec<String> {
+            let parsed = rust(&format!("fn f() {{ {source}; }}"));
+            let calls = parsed.calls.iter();
+            calls
+                .map(|call| format!("{:?} {}", call.receiver.as_deref(), call.callee))
+                .collect()
+        };
+        assert_eq!(sites("a.b()"), ["Some(\"a\") b"]);
+        assert_eq!(sites("a::b()"), ["Some(\"a\") b"]);
+        assert_eq!(sites("a::b.c()"), [""; 0]);
+        // Every call is judged by the text before it alone.
+        assert_eq!(
+            sites("a.b(x::Y).c.d()"),
+            ["Some(\"a\") b"],
+            "the path stands before `d` only"
+        );
+        assert_eq!(
+            sites("((a.b(x::Y)).c.d()).e.f()"),
+            ["Some(\"a\") b"],
+            "a bracket around each call changes nothing"
+        );
+        assert_eq!(
+            sites("(x::Y).b(c.d()).e.f()"),
+            ["Some(\"c\") d"],
+            "the path stands before the argument"
+        );
+        assert_eq!(sites("a.b().c.d()"), ["Some(\"c\") d", "Some(\"a\") b"]);
+        assert_eq!(
+            sites("x::y.z(a.b())"),
+            ["Some(\"a\") b"],
+            "an argument is no part of the callee around it"
         );
     }
 

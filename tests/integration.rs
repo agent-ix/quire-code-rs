@@ -519,3 +519,135 @@ fn tc_077_caller_supplied_parses_are_reused_and_change_nothing() {
     assert_eq!(second.edges, expected.edges, "and is stable across runs");
     assert_eq!(second.stats, expected.stats, "including the batch stats");
 }
+
+/// How deep a file nests is its author's choice. A stack overflow aborts the
+/// process, so the extraction runs in a child process, on a thread with the 2 MiB
+/// stack of a worker thread.
+#[trace("TC-207", "FR-007-AC-5")]
+#[test]
+fn a_file_nested_deeper_than_the_stack_is_extracted() {
+    const NAME: &str = "a_file_nested_deeper_than_the_stack_is_extracted";
+    const CHILD: &str = "QUIRE_CODE_RS_CHILD";
+    /// The last text names the declaration or call that stands below the nesting.
+    type Form = (Language, &'static str, [&'static str; 5], &'static str);
+    fn body() {
+        const RUST_TAIL: &str = "}\nfn after() {}\n";
+        const TYPESCRIPT_TAIL: &str = "}\nfunction after() {}\n";
+        const PYTHON_TAIL: &str = "\ndef after():\n    pass\n";
+        let forms: &[Form] = &[
+            // head, opening, what stands below all levels, closing, tail
+            (
+                Language::Rust,
+                "src/deep.rs",
+                ["fn f() {\n", "{\n", "fn below() {}\n", "}\n", RUST_TAIL],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                [
+                    "fn f() {\n",
+                    "{\n",
+                    "trait T { #[test]\nfn below(); }\n",
+                    "}\n",
+                    RUST_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                ["fn f() {\n", "{\n", "below(1);\n", "}\n", RUST_TAIL],
+                "below",
+            ),
+            (
+                Language::Rust,
+                "src/deep.rs",
+                ["fn f() { below()", ".b.c()", "", "", RUST_TAIL],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                [
+                    "function f() {\n",
+                    "{\n",
+                    "class C { below(a: A) {} }\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                [
+                    "function f() {\n",
+                    "{\n",
+                    "below(1);\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                ["function f() { below()", ".b.c()", "", "", TYPESCRIPT_TAIL],
+                "below",
+            ),
+            (
+                Language::TypeScript,
+                "src/deep.ts",
+                [
+                    "function f() {\n",
+                    "export default () => {\n",
+                    "below(1);\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
+                Language::Python,
+                "src/deep.py",
+                ["x = ", "[", "below(1)", "]", PYTHON_TAIL],
+                "below",
+            ),
+        ];
+        for &(language, path, [head, open, below, close, tail], name) in forms {
+            let (open, close) = (open.repeat(20_000), close.repeat(20_000));
+            let text = [head, &*open, below, &*close, tail].concat();
+            let line = |name: &str| {
+                let before = text.find(name).map(|at| &text[..at]);
+                before.map(|before| before.matches('\n').count() as u32 + 1)
+            };
+            let lines = [name, "after"].map(|name| (name, line(name)));
+            let parsed = parse_file(&SourceFile::new("agent-ix", "demo", path, language, text));
+            assert!(parsed.diagnostics.is_empty(), "{path}: {below:?}");
+            for (name, line) in lines {
+                let fact = parsed.facts.iter().find(|fact| fact.simple_name == name);
+                let call = parsed.calls.iter().find(|call| call.callee == name);
+                let found = fact.map(|fact| fact.span.start);
+                let found = found.or_else(|| call.map(|call| call.line));
+                assert_eq!(found, line, "{path}: {name} in {below:?}");
+            }
+        }
+    }
+    if std::env::var(CHILD).is_ok() {
+        let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(body);
+        thread.expect("a thread starts").join().expect("it passes");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", NAME, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child starts");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

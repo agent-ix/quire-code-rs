@@ -56,7 +56,7 @@ any input.
 
 | ID | Constraint | Type | Validation |
 |----|------------|------|------------|
-| FR-007-CON-1 | No extraction entry point SHALL panic on arbitrary byte input | Reliability | Test (TC-043) |
+| FR-007-CON-1 | No extraction entry point SHALL panic or overflow the stack on arbitrary byte input | Reliability | Test (TC-043, TC-207) |
 
 ## Acceptance Criteria
 
@@ -67,7 +67,7 @@ any input.
 | FR-007-AC-3 | A file with one unparseable declaration still contributes facts for its intact declarations, and none for the unparseable one | Test (TC-041) |
 | FR-007-AC-7 | A declaration whose signature parses but whose body contains an error still yields its fact | Test (TC-075) |
 | FR-007-AC-4 | Records for the healthy files are identical whether or not the malformed file is present in the batch | Test (TC-042) |
-| FR-007-AC-5 | Arbitrary byte input, including invalid UTF-8 and empty input, yields a diagnostic and no panic | Test (TC-043) |
+| FR-007-AC-5 | Arbitrary byte input, including invalid UTF-8, empty input and source nested deeper than a call stack could follow, yields a result and no panic or abort: unreadable input a diagnostic, valid source its facts | Test (TC-043, TC-207) |
 | FR-007-AC-6 | A file whose root is an error node contributes its `code_file` fact and nothing else | Test (TC-071) |
 
 ## Dependencies

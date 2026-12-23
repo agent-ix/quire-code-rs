@@ -26,7 +26,7 @@ use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use quire_code_rs::{extract, Language, SourceFile};
+use quire_code_rs::{extract, parse_file, Language, SourceFile};
 
 /// The corpus NFR-003 states its budget against: 5,000 files, ~500,000 lines.
 const TARGET_FILES: usize = 5_000;
@@ -130,6 +130,70 @@ fn extraction_meets_its_budgets_and_reports_its_recall() {
         "TC-065: fixpoint took {iterations} iteration(s) with {hit_bound} file(s) still pending at the bound of {MAX_FIXPOINT_ITERATIONS}"
     );
     println!("\nAll NFR-003 thresholds met.");
+}
+
+/// The time for 20 times the text is about 20 times as long; 400 times when each
+/// level looks at all others.
+fn assert_time_grows_with_length(
+    path: &str,
+    language: Language,
+    text: impl Fn(&dyn Fn(&str) -> String) -> String,
+) {
+    let time = |levels: usize| {
+        let text = text(&|part| part.repeat(levels));
+        let file = SourceFile::new("agent-ix", "bench", path, language, text);
+        let runs = (0..3).map(|_| {
+            let started = Instant::now();
+            let parsed = parse_file(&file);
+            let elapsed = started.elapsed();
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+            elapsed
+        });
+        runs.min().expect("three runs")
+    };
+    let (short, long) = (time(2_000), time(40_000));
+    println!("{path}: 2,000 levels {short:?}, 40,000 levels {long:?}");
+    assert!(long < short * 100, "{short:?}, then {long:?}");
+}
+
+#[trace("TC-209", "NFR-003-AC-6")]
+#[ignore = "benchmark lane: a comparison of wall-clock times, run under `make bench`"]
+#[test]
+fn a_declaration_in_deep_blocks_takes_time_by_length() {
+    assert_time_grows_with_length("blocks.rs", Language::Rust, |repeat| {
+        let (open, close) = (repeat("{\n"), repeat("}\n"));
+        format!("fn f() {{\n{open}fn below() {{}}\n{close}}}\n")
+    });
+    assert_time_grows_with_length("blocks.ts", Language::TypeScript, |repeat| {
+        let (open, close) = (repeat("{\n"), repeat("}\n"));
+        format!("function f() {{\n{open}class C {{ below() {{}} }}\n{close}}}\n")
+    });
+}
+
+#[trace("TC-209", "NFR-003-AC-6")]
+#[ignore = "benchmark lane: a comparison of wall-clock times, run under `make bench`"]
+#[test]
+fn a_long_call_chain_takes_time_by_length() {
+    assert_time_grows_with_length("chain.rs", Language::Rust, |repeat| {
+        format!("fn f() {{ a(){}; }}\n", repeat(".b.c()"))
+    });
+    assert_time_grows_with_length("bracketed.rs", Language::Rust, |repeat| {
+        format!("fn f() {{ {}a(){}; }}\n", repeat("("), repeat(".b.c())"))
+    });
+}
+
+#[trace("TC-209", "NFR-003-AC-6")]
+#[ignore = "benchmark lane: a comparison of wall-clock times, run under `make bench`"]
+#[test]
+fn nested_exports_and_types_take_time_by_length() {
+    assert_time_grows_with_length("exports.ts", Language::TypeScript, |repeat| {
+        let open = repeat("export default () => {\n");
+        format!("{open}below();\n{}", repeat("}\n"))
+    });
+    assert_time_grows_with_length("types.rs", Language::Rust, |repeat| {
+        let (open, close) = (repeat("A<"), repeat(">"));
+        format!("fn f(a: ({open}u8{close}, u8)) {{}}\n")
+    });
 }
 
 fn report(label: &str, measured: String, ok: bool, threshold: String) {

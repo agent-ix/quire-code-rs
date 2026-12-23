@@ -320,7 +320,7 @@ fn first_declaration_structure_error(root: Node<'_>) -> Option<Node<'_>> {
 /// — the same property [`first_error_position`] relies on to search
 /// to full depth cheaply.
 ///
-/// `inside_executable_body` is `true` while the recursion is anywhere inside
+/// `inside_executable_body` is `true` while the scan is anywhere inside
 /// a declaration's own executable body — not only at the body node itself,
 /// but at every descendant of it, all the way down, since a body-local error
 /// is not a direct child of the body node in general (an incomplete
@@ -341,30 +341,36 @@ fn first_declaration_structure_error(root: Node<'_>) -> Option<Node<'_>> {
 /// happen to sit inside.
 #[implements("FR-013-AC-3", "FR-013-AC-10")]
 fn scan_for_declaration_structure_error(
-    node: Node<'_>,
+    root: Node<'_>,
     inside_executable_body: bool,
 ) -> Option<Node<'_>> {
-    if !node.has_error() {
-        return None;
-    }
-    let has_executable_scope = is_declaration_node(node) || is_cpp_lambda_expression(node);
-    let check_direct_children = has_executable_scope || !inside_executable_body;
-    let executable_body = has_executable_scope
-        .then(|| executable_body_field(node))
-        .flatten();
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if check_direct_children && (child.is_error() || child.is_missing()) {
-            return Some(child);
+    // Open nodes on the heap, next one last, each with whether an error in its
+    // place counts and whether it lies inside an executable body. How deep a file
+    // nests is its author's choice, so a call per level would overflow the stack.
+    let mut open = vec![(root, false, inside_executable_body)];
+    let mut cursor = root.walk();
+    while let Some((node, error_counts, inside_executable_body)) = open.pop() {
+        if error_counts && (node.is_error() || node.is_missing()) {
+            return Some(node);
         }
-        let child_inside_body = if has_executable_scope {
-            Some(child) == executable_body
-        } else {
-            inside_executable_body
-        };
-        if let Some(found) = scan_for_declaration_structure_error(child, child_inside_body) {
-            return Some(found);
+        if !node.has_error() {
+            continue;
         }
+        let has_executable_scope = is_declaration_node(node) || is_cpp_lambda_expression(node);
+        let check_direct_children = has_executable_scope || !inside_executable_body;
+        let executable_body = has_executable_scope
+            .then(|| executable_body_field(node))
+            .flatten();
+        let first = open.len();
+        open.extend(node.children(&mut cursor).map(|child| {
+            let child_inside_body = if has_executable_scope {
+                Some(child) == executable_body
+            } else {
+                inside_executable_body
+            };
+            (child, check_direct_children, child_inside_body)
+        }));
+        open[first..].reverse();
     }
     None
 }
