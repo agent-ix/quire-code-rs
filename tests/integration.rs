@@ -603,7 +603,7 @@ fn a_file_nested_deeper_than_the_stack_is_extracted() {
                 "below",
             ),
         ];
-        for (language, path, [head, open, below, close, tail], name) in forms {
+        for &(language, path, [head, open, below, close, tail], name) in forms {
             let read = |levels: usize| {
                 let (open, close) = (open.repeat(levels), close.repeat(levels));
                 let text = [head, &*open, below, &*close, tail].concat();
@@ -612,7 +612,7 @@ fn a_file_nested_deeper_than_the_stack_is_extracted() {
                     before.map(|before| before.matches('\n').count() as u32 + 1)
                 };
                 let lines = [name, "after"].map(|name| (name, line(name)));
-                let file = SourceFile::new("agent-ix", "demo", *path, *language, text);
+                let file = SourceFile::new("agent-ix", "demo", path, language, text);
                 let mut fastest = std::time::Duration::MAX;
                 for _ in 0..3 {
                     let start = std::time::Instant::now();
