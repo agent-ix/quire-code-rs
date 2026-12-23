@@ -466,7 +466,7 @@ mod tests {
         assert_eq!(import.reason, "path-resolved");
     }
 
-    // a site counts once, however many exports stand around it.
+    // a site counts once, however many statements stand around it.
     #[trace("TC-208", "FR-003-AC-7")]
     #[test]
     fn an_import_inside_nested_exports_is_recorded_once() {
@@ -477,7 +477,8 @@ mod tests {
             file(
                 "src/a.ts",
                 "export namespace A {\n  export namespace B {\n    \
-                 export const b = './b';\n    export const c = './c';\n  }\n}\n",
+                 export const b = './b';\n    export const c = './c';\n  }\n}\n\
+                 export declare module 'm' {\n  import x from './x';\n}\n",
             ),
             file("src/b.ts", "export const b = 1;\n"),
         ]);
@@ -496,7 +497,7 @@ mod tests {
             .iter()
             .filter(|d| d.code != "parse_error");
         let missing: Vec<_> = missing.map(|d| d.line).collect();
-        assert_eq!(missing, [Some(4)]);
+        assert_eq!(missing, [Some(4), Some(8)]);
     }
 
     // a bare specifier is silent; a broken relative one
