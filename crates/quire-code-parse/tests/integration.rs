@@ -750,3 +750,20 @@ fn an_error_deeper_than_the_stack_does_not_overflow_it() {
     }
     on_a_small_stack("an_error_deeper_than_the_stack_does_not_overflow_it", body);
 }
+
+// the Ada grammar parses a specification and a body, and an error inside a
+// body is reported rather than passed over.
+#[cfg(feature = "ada")]
+#[trace("TC-207", "FR-013-AC-16")]
+#[test]
+fn consumer_parses_ada_and_walks_the_tree() {
+    let spec = "package Lamp is\n   procedure Switch (On : Boolean);\nend Lamp;\n";
+    let parsed = parse_file(Language::Ada, "lamp.ads", spec).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    assert_eq!(parsed.root_node().kind(), "compilation");
+
+    let broken = "package body Lamp is\n   procedure Switch (On : Boolean) is\n   begin\n      if then\n   end Switch;\nend Lamp;\n";
+    let parsed = parse_file(Language::Ada, "lamp.adb", broken).expect("tree");
+    assert!(parsed.syntax_error().is_some());
+    assert!(parsed.diagnostic().is_some());
+}
