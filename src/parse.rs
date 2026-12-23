@@ -20,6 +20,7 @@
 //! when declaration structure is unrecoverable.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use quire_code_parse::tree_sitter::Node;
 
@@ -272,7 +273,7 @@ pub fn parse_file(file: &SourceFile) -> ParsedFile {
         owning_type: None,
         in_test: false,
     };
-    walker.walk(root, &root_ctx);
+    walker.walk(root, root_ctx);
     reparent_to_declaring_name(&mut walker.facts);
 
     out.facts.extend(walker.facts);
@@ -343,158 +344,175 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    /// Walk `node` in `ctx`, emitting facts and collecting the inputs the
+    /// Walk below `root` in `ctx`, emitting facts and collecting the inputs the
     /// FR-008 solver needs.
-    fn walk(&mut self, node: Node<'a>, ctx: &Context) {
-        let mut cursor = node.walk();
-        let children: Vec<Node<'a>> = node.children(&mut cursor).collect();
+    ///
+    /// The open nodes are kept on the heap: how deep a file nests is its author's
+    /// choice, and a call per level would overflow the stack.
+    fn walk(&mut self, root: Node<'a>, ctx: Context) {
+        let children = |node: Node<'a>| {
+            let mut cursor = node.walk();
+            node.children(&mut cursor).collect::<Vec<_>>().into_iter()
+        };
+        let mut frames = vec![(children(root), Rc::new(ctx))];
+        while let Some((siblings, ctx)) = frames.last_mut() {
+            let Some(child) = siblings.next() else {
+                // An annotation run introduces the next declaration *in this
+                // frame*. A comment left over when the frame ends introduced
+                // nothing, and letting it survive handed the trailing comment
+                // inside one function to the next function declared after it — a
+                // verification claim attributed to a test that does not carry it.
+                self.pending_comments.clear();
+                frames.pop();
+                continue;
+            };
+            let ctx = Rc::clone(ctx);
+            if let Some(inner) = self.visit(child, &ctx) {
+                frames.push((children(child), inner));
+            }
+        }
+    }
 
-        for child in children {
-            let kind = child.kind();
+    /// Read `child` in `ctx`. Returns the context for its own children, or `None`
+    /// when nothing below it is read.
+    fn visit(&mut self, child: Node<'a>, ctx: &Rc<Context>) -> Option<Rc<Context>> {
+        let kind = child.kind();
 
-            if self.config.is_comment(kind) || self.config.is_attribute(kind) {
-                // An *inner* annotation describes the thing it is written
-                // inside, not the declaration that happens to follow it: a
-                // module doc comment at the top of a file belongs to the file
-                // even when a struct is the next item.
-                if !is_inner_annotation(child.utf8_text(self.source).unwrap_or("")) {
-                    self.pending_comments.push(self.comments.len());
+        if self.config.is_comment(kind) || self.config.is_attribute(kind) {
+            // An *inner* annotation describes the thing it is written
+            // inside, not the declaration that happens to follow it: a
+            // module doc comment at the top of a file belongs to the file
+            // even when a struct is the next item.
+            if !is_inner_annotation(child.utf8_text(self.source).unwrap_or("")) {
+                self.pending_comments.push(self.comments.len());
+            }
+            self.record_comment(child, &ctx.contain_parent, ctx.in_test);
+            return None;
+        }
+
+        if self.config.is_import(kind) {
+            self.record_import(child);
+            // Fall through: an export statement can also wrap a declaration,
+            // and it is transparent to a leading comment — `export class C`
+            // is still introduced by the comment above the `export`.
+        }
+
+        if self.config.is_string(kind) {
+            // Never harvested (FR-005-AC-4), and holds no declarations.
+            return None;
+        }
+
+        if self.config.binding_nodes.contains(&kind) {
+            self.record_binding(child, ctx);
+        }
+
+        if self.config.call_nodes.contains(&kind) {
+            self.record_call(child, ctx);
+        }
+
+        if self.config.field_nodes.contains(&kind) {
+            self.record_field(child, ctx);
+        }
+
+        match self.config.decl_for_node(child) {
+            Some(decl) => {
+                let (segment, simple_name) = self.segment_for(child, decl, &ctx.name_parent);
+                let qualified = child_name(&ctx.name_parent, &segment);
+                let span = span_of(child);
+                let is_test = ctx.in_test || self.looks_like_test(child, &simple_name);
+
+                let visibility = self.visibility_of(child, &simple_name);
+                let signature = if decl.object_type == ObjectType::Function {
+                    self.signature_of(child)
+                } else {
+                    None
+                };
+
+                for index in std::mem::take(&mut self.pending_comments) {
+                    self.comments[index].owner = qualified.clone();
+                    self.comments[index].owner_is_test = is_test;
                 }
-                self.record_comment(child, &ctx.contain_parent, ctx.in_test);
-                continue;
-            }
 
-            if self.config.is_import(kind) {
-                self.record_import(child);
-                // Fall through: an export statement can also wrap a declaration,
-                // and it is transparent to a leading comment — `export class C`
-                // is still introduced by the comment above the `export`.
-            }
+                self.facts.push(CodeFact {
+                    object_type: decl.object_type,
+                    kind: decl.kind,
+                    qualified_name: qualified.clone(),
+                    simple_name: simple_name.clone(),
+                    path: self.path.to_string(),
+                    span,
+                    parent: Some(ctx.contain_parent.to_string()),
+                    visibility,
+                    signature,
+                });
 
-            if self.config.is_string(kind) {
-                // Never harvested (FR-005-AC-4), and holds no declarations.
-                continue;
-            }
-
-            if self.config.binding_nodes.contains(&kind) {
-                self.record_binding(child, ctx);
-            }
-
-            if self.config.call_nodes.contains(&kind) {
-                self.record_call(child, ctx);
-            }
-
-            if self.config.field_nodes.contains(&kind) {
-                self.record_field(child, ctx);
-            }
-
-            match self.config.decl_for_node(child) {
-                Some(decl) => {
-                    let (segment, simple_name) = self.segment_for(child, decl, &ctx.name_parent);
-                    let qualified = child_name(&ctx.name_parent, &segment);
-                    let span = span_of(child);
-                    let is_test = ctx.in_test || self.looks_like_test(child, &simple_name);
-
-                    let visibility = self.visibility_of(child, &simple_name);
-                    let signature = if decl.object_type == ObjectType::Function {
-                        self.signature_of(child)
+                let mut next = Context {
+                    name_parent: if decl.names_children {
+                        qualified.clone()
                     } else {
-                        None
-                    };
+                        ctx.name_parent.clone()
+                    },
+                    contain_parent: qualified.clone(),
+                    scope: ctx.scope.clone(),
+                    owning_type: ctx.owning_type.clone(),
+                    in_test: is_test,
+                };
 
-                    for index in std::mem::take(&mut self.pending_comments) {
-                        self.comments[index].owner = qualified.clone();
-                        self.comments[index].owner_is_test = is_test;
+                if decl.object_type == ObjectType::Function {
+                    // A callable opens a scope. The key pairs its name with
+                    // its start line, so two same-named callables in one
+                    // file stay distinct.
+                    next.scope = format!("{simple_name}@{}", span.start);
+                    if let Some(owner) = &ctx.owning_type {
+                        self.enclosing_types
+                            .insert(next.scope.clone(), owner.clone());
                     }
-
-                    self.facts.push(CodeFact {
-                        object_type: decl.object_type,
-                        kind: decl.kind,
-                        qualified_name: qualified.clone(),
-                        simple_name: simple_name.clone(),
-                        path: self.path.to_string(),
-                        span,
-                        parent: Some(ctx.contain_parent.to_string()),
-                        visibility,
-                        signature,
-                    });
-
-                    let mut next = Context {
-                        name_parent: if decl.names_children {
-                            qualified.clone()
-                        } else {
-                            ctx.name_parent.clone()
-                        },
-                        contain_parent: qualified.clone(),
-                        scope: ctx.scope.clone(),
-                        owning_type: ctx.owning_type.clone(),
-                        in_test: is_test,
-                    };
-
-                    if decl.object_type == ObjectType::Function {
-                        // A callable opens a scope. The key pairs its name with
-                        // its start line, so two same-named callables in one
-                        // file stay distinct.
-                        next.scope = format!("{simple_name}@{}", span.start);
-                        if let Some(owner) = &ctx.owning_type {
-                            self.enclosing_types
-                                .insert(next.scope.clone(), owner.clone());
-                        }
-                        self.record_signature(child, &qualified);
-                        self.record_parameters(child, &next.scope);
-                    }
-
-                    if decl.object_type == ObjectType::Type {
-                        next.owning_type = Some(simple_name.clone());
-                        self.record_type_relations(child, &simple_name);
-                    }
-
-                    self.walk(child, &next);
+                    self.record_signature(child, &qualified);
+                    self.record_parameters(child, &next.scope);
                 }
-                None => {
-                    // The annotation run ended against something that is not a
-                    // declaration, so it introduces nothing and keeps the owner
-                    // it was recorded with — unless the node is a transparent
-                    // wrapper, which introduces the declaration inside it.
-                    // Anonymous nodes are the grammar's keywords and
-                    // punctuation — the `export` token itself among them. They
-                    // end no annotation run, or `export class C {}` would lose
-                    // the comment above it to its own keyword. They also hold no
-                    // declarations, so there is nothing below them to walk.
-                    if !child.is_named() {
-                        continue;
+
+                if decl.object_type == ObjectType::Type {
+                    next.owning_type = Some(simple_name.clone());
+                    self.record_type_relations(child, &simple_name);
+                }
+
+                Some(Rc::new(next))
+            }
+            None => {
+                // The annotation run ended against something that is not a
+                // declaration, so it introduces nothing and keeps the owner
+                // it was recorded with — unless the node is a transparent
+                // wrapper, which introduces the declaration inside it.
+                // Anonymous nodes are the grammar's keywords and
+                // punctuation — the `export` token itself among them. They
+                // end no annotation run, or `export class C {}` would lose
+                // the comment above it to its own keyword. They also hold no
+                // declarations, so there is nothing below them to walk.
+                if !child.is_named() {
+                    return None;
+                }
+                if !self.config.is_import(kind) {
+                    self.pending_comments.clear();
+                }
+                // Not a declaration in this language's config. Rust `impl`
+                // blocks land here deliberately: FR-002 names a method by
+                // its implementing type, so the impl contributes a name
+                // segment without becoming a fact of its own.
+                match self.impl_type_segment(child) {
+                    Some(impl_type) => {
+                        self.record_impl_trait(child, &impl_type);
+                        let next = Context {
+                            name_parent: child_name(&ctx.name_parent, &impl_type),
+                            contain_parent: ctx.contain_parent.clone(),
+                            scope: ctx.scope.clone(),
+                            owning_type: Some(impl_type),
+                            in_test: ctx.in_test,
+                        };
+                        Some(Rc::new(next))
                     }
-                    if !self.config.is_import(kind) {
-                        self.pending_comments.clear();
-                    }
-                    // Not a declaration in this language's config. Rust `impl`
-                    // blocks land here deliberately: FR-002 names a method by
-                    // its implementing type, so the impl contributes a name
-                    // segment without becoming a fact of its own.
-                    match self.impl_type_segment(child) {
-                        Some(impl_type) => {
-                            self.record_impl_trait(child, &impl_type);
-                            let next = Context {
-                                name_parent: child_name(&ctx.name_parent, &impl_type),
-                                contain_parent: ctx.contain_parent.clone(),
-                                scope: ctx.scope.clone(),
-                                owning_type: Some(impl_type),
-                                in_test: ctx.in_test,
-                            };
-                            self.walk(child, &next);
-                        }
-                        None => self.walk(child, ctx),
-                    }
+                    None => Some(Rc::clone(ctx)),
                 }
             }
         }
-
-        // An annotation run introduces the next declaration *in this frame*. A
-        // comment left over when the frame ends introduced nothing, and letting
-        // it survive handed the trailing comment inside one function to the next
-        // function declared after it — a verification claim attributed to a test
-        // that does not carry it.
-        self.pending_comments.clear();
     }
 
     /// Record a local binding and where its type comes from (FR-008).
