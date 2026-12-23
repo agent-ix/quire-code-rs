@@ -597,6 +597,18 @@ fn a_file_nested_deeper_than_the_stack_is_extracted() {
                 "below",
             ),
             (
+                Language::TypeScript,
+                "src/deep.ts",
+                [
+                    "function f() {\n",
+                    "export default () => {\n",
+                    "below(1);\n",
+                    "}\n",
+                    TYPESCRIPT_TAIL,
+                ],
+                "below",
+            ),
+            (
                 Language::Python,
                 "src/deep.py",
                 ["x = ", "[", "below(1)", "]", PYTHON_TAIL],
@@ -604,39 +616,22 @@ fn a_file_nested_deeper_than_the_stack_is_extracted() {
             ),
         ];
         for &(language, path, [head, open, below, close, tail], name) in forms {
-            let read = |levels: usize| {
-                let (open, close) = (open.repeat(levels), close.repeat(levels));
-                let text = [head, &*open, below, &*close, tail].concat();
-                let line = |name: &str| {
-                    let before = text.find(name).map(|at| &text[..at]);
-                    before.map(|before| before.matches('\n').count() as u32 + 1)
-                };
-                let lines = [name, "after"].map(|name| (name, line(name)));
-                let file = SourceFile::new("agent-ix", "demo", path, language, text);
-                let mut fastest = std::time::Duration::MAX;
-                for _ in 0..3 {
-                    let start = std::time::Instant::now();
-                    let parsed = parse_file(&file);
-                    fastest = fastest.min(start.elapsed());
-                    assert!(parsed.diagnostics.is_empty(), "{path}: {below:?}");
-                    for (name, line) in lines {
-                        let fact = parsed.facts.iter().find(|fact| fact.simple_name == name);
-                        let call = parsed.calls.iter().find(|call| call.callee == name);
-                        let found = fact.map(|fact| fact.span.start);
-                        let found = found.or_else(|| call.map(|call| call.line));
-                        assert_eq!(found, line, "{path}: {name} in {below:?}");
-                    }
-                }
-                fastest
+            let (open, close) = (open.repeat(20_000), close.repeat(20_000));
+            let text = [head, &*open, below, &*close, tail].concat();
+            let line = |name: &str| {
+                let before = text.find(name).map(|at| &text[..at]);
+                before.map(|before| before.matches('\n').count() as u32 + 1)
             };
-            // Twenty times the levels take about twenty times as long. A search
-            // from the root for each node, or a second look at the whole callee
-            // for each call of a chain, takes hundreds of times as long.
-            let (short, long) = (read(2_000), read(40_000));
-            assert!(
-                long < short * 100,
-                "{path}: {below:?} took {short:?}, then {long:?}"
-            );
+            let lines = [name, "after"].map(|name| (name, line(name)));
+            let parsed = parse_file(&SourceFile::new("agent-ix", "demo", path, language, text));
+            assert!(parsed.diagnostics.is_empty(), "{path}: {below:?}");
+            for (name, line) in lines {
+                let fact = parsed.facts.iter().find(|fact| fact.simple_name == name);
+                let call = parsed.calls.iter().find(|call| call.callee == name);
+                let found = fact.map(|fact| fact.span.start);
+                let found = found.or_else(|| call.map(|call| call.line));
+                assert_eq!(found, line, "{path}: {name} in {below:?}");
+            }
         }
     }
     if std::env::var(CHILD).is_ok() {

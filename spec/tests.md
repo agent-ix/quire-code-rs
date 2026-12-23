@@ -50,7 +50,7 @@ is checkable by extracting this repository with the library it specifies.
 
 | User Story | Acceptance Criteria | Test Cases | Status |
 |---|---|---|---|
-| US-001 Index a code layer | FR-001, FR-002, FR-003, FR-006, FR-007, FR-009 | TC-001..TC-019, TC-033..TC-043, TC-078..TC-086 | ✅ Complete |
+| US-001 Index a code layer | FR-001, FR-002, FR-003, FR-006, FR-007, FR-009 | TC-001..TC-019, TC-033..TC-043, TC-078..TC-086, TC-208 | ✅ Complete |
 | US-002 Trace requirement to code and tests | FR-005 | TC-026..TC-032 | ✅ Complete |
 | US-003 Follow call relationships | FR-004, FR-008 | TC-020..TC-025, TC-044..TC-053 | ✅ Complete |
 | US-004 Assess versioned extractor quality | FR-011, FR-012 | TC-108, TC-109, TC-120 | ✅ Complete |
@@ -66,7 +66,7 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 |---|---|---|---|
 | FR-001 | FR-001-AC-1, FR-001-AC-2, FR-001-AC-3, FR-001-AC-8, FR-001-AC-4, FR-001-AC-5, FR-001-AC-6, FR-001-AC-7, FR-001-AC-9, FR-001-AC-10 | TC-001, TC-002, TC-003, TC-004, TC-005, TC-006, TC-007, TC-076, TC-089, TC-090, TC-091, TC-100 | ✅ |
 | FR-002 | FR-002-AC-1, FR-002-AC-2, FR-002-AC-3, FR-002-AC-4, FR-002-AC-5, FR-002-AC-6, FR-002-AC-7 | TC-008, TC-009, TC-010, TC-011, TC-012, TC-013, TC-014 | ✅ |
-| FR-003 | FR-003-AC-1, FR-003-AC-2, FR-003-AC-3, FR-003-AC-4, FR-003-AC-5, FR-003-AC-6 | TC-015, TC-016, TC-017, TC-018, TC-019, TC-092 | ✅ |
+| FR-003 | FR-003-AC-1, FR-003-AC-2, FR-003-AC-3, FR-003-AC-4, FR-003-AC-5, FR-003-AC-6, FR-003-AC-7 | TC-015, TC-016, TC-017, TC-018, TC-019, TC-092, TC-208 | ✅ |
 | FR-004 | FR-004-AC-1, FR-004-AC-2, FR-004-AC-3, FR-004-AC-4, FR-004-AC-5, FR-004-AC-6, FR-004-CON-1 | TC-020, TC-021, TC-022, TC-023, TC-024, TC-025, TC-088 | ✅ |
 | FR-005 | FR-005-AC-1, FR-005-AC-2, FR-005-AC-3, FR-005-AC-4, FR-005-AC-5, FR-005-AC-6, FR-005-AC-7, FR-005-AC-8, FR-005-AC-9, FR-005-AC-10 | TC-026, TC-027, TC-028, TC-029, TC-030, TC-031, TC-032, TC-072, TC-093, TC-094, TC-095, TC-096, TC-098, TC-099 | ✅ |
 | FR-006 | FR-006-AC-1, FR-006-AC-2, FR-006-AC-3, FR-006-AC-4, FR-006-AC-5, FR-006-AC-6, FR-006-CON-1, FR-006-AC-7 | TC-033, TC-034, TC-035, TC-036, TC-037, TC-038, TC-087, TC-106 | ✅ |
@@ -75,7 +75,7 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 | FR-009 | FR-009-AC-1, FR-009-AC-2, FR-009-AC-3, FR-009-AC-4, FR-009-AC-5, FR-009-AC-6, FR-009-AC-7, FR-009-AC-8, FR-009-AC-9 | TC-078, TC-079, TC-080, TC-081, TC-082, TC-083, TC-084, TC-085, TC-086 | ✅ |
 | NFR-001 | NFR-001-AC-1, NFR-001-AC-2, NFR-001-AC-3, NFR-001-AC-4, NFR-001-AC-5 | TC-054, TC-055, TC-056, TC-057, TC-058 | ✅ |
 | NFR-002 | NFR-002-AC-1, NFR-002-AC-2, NFR-002-AC-3 | TC-059, TC-060, TC-061 | ✅ |
-| NFR-003 | NFR-003-AC-1, NFR-003-AC-2, NFR-003-AC-3, NFR-003-AC-4, NFR-003-AC-5 | TC-062, TC-063, TC-064, TC-065, TC-077 | ✅ |
+| NFR-003 | NFR-003-AC-1, NFR-003-AC-2, NFR-003-AC-3, NFR-003-AC-4, NFR-003-AC-5, NFR-003-AC-6 | TC-062, TC-063, TC-064, TC-065, TC-077, TC-209 | ✅ |
 | NFR-004 | NFR-004-AC-1, NFR-004-AC-2, NFR-004-AC-3, NFR-004-AC-4, NFR-004-AC-5 | TC-066, TC-067, TC-068, TC-069, TC-070 | ✅ |
 | FR-010 | FR-010-AC-1, FR-010-AC-2, FR-010-AC-3, FR-010-AC-4, FR-010-AC-5 | TC-101, TC-102, TC-103, TC-104, TC-105 | ✅ |
 | FR-011 | FR-011-AC-1, FR-011-AC-2, FR-011-AC-3, FR-011-AC-4, FR-011-AC-5, FR-011-AC-6, FR-011-CON-1, FR-011-CON-2 | TC-112..TC-117, TC-130, TC-131 | ✅ |
@@ -301,7 +301,9 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 | TC-204 | Malformed namespace-scope `TEST(Suite,, Case) {}` produces a structural diagnostic | Integration | P1 | FR-013-AC-3 | ✅ |
 | TC-205 | A body-local syntax error in a C function remains visible without a structural diagnostic | Integration | P1 | FR-013-AC-10 | ✅ |
 | TC-206 | An error below 20,000 levels is found like one below three, on a 2 MiB stack, for Rust, Python, TypeScript, C and C++ | Integration | P0 | FR-013-AC-3, FR-013-AC-6, FR-013-AC-10 | ✅ |
-| TC-207 | Rust, TypeScript and Python files nested 40,000 levels deep keep their facts on a 2 MiB stack, and a declaration or call below all levels is found at its line, in a time that grows with the length of the file | Integration | P0 | FR-007-AC-5 | ✅ |
+| TC-207 | Rust, TypeScript and Python files nested 20,000 levels deep keep their facts on a 2 MiB stack, and a declaration or call below all levels has its line | Integration | P0 | FR-007-AC-5 | ✅ |
+| TC-208 | A relative import inside three nested `export` statements is one site at its own line | Unit | P1 | FR-003-AC-7 | ✅ |
+| TC-209 | 20 times the nested blocks, chained calls, exports or generic types take less than 100 times as long | Benchmark | P1 | NFR-003-AC-6 | ✅ |
 
 ---
 

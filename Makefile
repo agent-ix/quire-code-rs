@@ -130,7 +130,7 @@ coverage:
 # that each measurement is a symbol its matrix row's trace tag can bind (#8).
 .PHONY: bench
 bench:
-	$(CARGO) test --test perf_lane -- --ignored --nocapture
+	$(CARGO) test --test perf_lane -- --ignored --nocapture --test-threads=1
 
 # =============================================================================
 # Composite

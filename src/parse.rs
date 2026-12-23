@@ -265,7 +265,7 @@ pub fn parse_file(file: &SourceFile) -> ParsedFile {
         field_types: BTreeMap::new(),
         type_relations: Vec::new(),
         pending_comments: Vec::new(),
-        first_path: (usize::MAX, None),
+        first_path: (0, None),
     };
     let root_ctx = Context {
         name_parent: file_qualified_name.clone(),
@@ -367,8 +367,8 @@ struct Walker<'a> {
     /// belongs to the declaration it introduces (#14), and it has to survive
     /// recursion because `export class C {}` puts a wrapper between them.
     pending_comments: Vec<usize>,
-    /// Byte offset where the last searched callee starts, and of the first `::`
-    /// in it.
+    /// Byte offset where the last searched callee ends, and of the first `::` in
+    /// it.
     first_path: (usize, Option<usize>),
 }
 
@@ -679,15 +679,17 @@ impl<'a> Walker<'a> {
         };
         let line = node.start_position().row as u32 + 1;
 
-        // The callees of a chain all start at the same place and the longest
-        // comes first, so one search answers for every call of the chain.
-        let start = function.start_byte();
-        let first_path = &mut self.first_path;
+        // The callee of a chain holds the callees of all calls before it and is
+        // visited first. A callee never starts before an earlier one, so a search
+        // also answers for each callee inside the searched one, up to the `::`.
+        let std::ops::Range { start, end } = function.byte_range();
+        let (searched_to, first_path) = &mut self.first_path;
         let holds_path = |head: &str| {
-            if first_path.0 != start {
-                *first_path = (start, text.find("::"));
+            if *searched_to < end || first_path.is_some_and(|at| at < start) {
+                *searched_to = end;
+                *first_path = text.find("::").map(|at| start + at);
             }
-            first_path.1.is_some_and(|at| head.get(at..).is_some())
+            first_path.is_some_and(|at| head.get(at - start..).is_some())
         };
         match split_call_path(text, holds_path) {
             Some((receiver, method)) => {
@@ -1123,11 +1125,16 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The names and strings of one import or export statement. A statement inside
+    /// it records its own when the walk comes to it.
     fn record_import(&mut self, node: Node<'a>) {
         let line = node.start_position().row as u32 + 1;
         let mut cursor = node.walk();
         let mut stack: Vec<Node<'a>> = node.children(&mut cursor).collect();
         while let Some(child) = stack.pop() {
+            if self.config.is_import(child.kind()) {
+                continue;
+            }
             if self.config.is_string(child.kind()) {
                 if let Some(text) = self.text(child) {
                     let specifier = text.trim_matches(['"', '\'', '`'].as_slice());
@@ -1248,8 +1255,9 @@ fn simplify_type(text: &str) -> Option<String> {
         current = current.trim_start_matches(prefix).trim();
     }
 
-    // Unwrap a single generic layer at a time.
-    let has_comma = current.contains(',');
+    // Unwrap a single generic layer at a time. The first one holds all others, so
+    // the search for a comma in it answers for them.
+    let mut has_comma = None;
     while let Some(open) = current.find('<') {
         let close = current.rfind('>')?;
         if close < open {
@@ -1258,7 +1266,7 @@ fn simplify_type(text: &str) -> Option<String> {
         let outer = current[..open].trim();
         let inner = current[open + 1..close].trim();
         // A multi-argument generic is ambiguous; refuse rather than pick one.
-        if has_comma && inner.contains(',') {
+        if *has_comma.get_or_insert_with(|| inner.contains(',')) {
             return simplify_bare(outer);
         }
         if inner.is_empty() {
@@ -2003,7 +2011,7 @@ impl Persist for Store {
     }
 
     // a receiver behind a path is no name, so its call is no call site.
-    #[trace("TC-045", "FR-008-AC-2")]
+    #[trace("TC-045", "FR-008-CON-1")]
     #[test]
     fn a_receiver_behind_a_path_yields_no_call_site() {
         let sites = |source: &str| -> Vec<String> {
@@ -2021,6 +2029,16 @@ impl Persist for Store {
             sites("a.b(x::Y).c.d()"),
             ["Some(\"a\") b"],
             "the path stands before `d` only"
+        );
+        assert_eq!(
+            sites("((a.b(x::Y)).c.d()).e.f()"),
+            ["Some(\"a\") b"],
+            "a bracket around each call changes nothing"
+        );
+        assert_eq!(
+            sites("(x::Y).b(c.d()).e.f()"),
+            ["Some(\"c\") d"],
+            "the path stands before the argument"
         );
         assert_eq!(sites("a.b().c.d()"), ["Some(\"c\") d", "Some(\"a\") b"]);
         assert_eq!(

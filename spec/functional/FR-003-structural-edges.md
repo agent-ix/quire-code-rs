@@ -48,6 +48,9 @@ resolves to a file present in the same extraction batch.
   and SHALL NOT record a diagnostic, because an external dependency is expected
   rather than anomalous and diagnosing every one would bury the relative-import
   failures that indicate a genuinely incomplete batch.
+- Where one `export` statement encloses another, the library SHALL record an
+  import once, for the innermost statement it stands in, because `count` and the
+  diagnostics report sites and not the statements around them.
 - The library SHALL mark every edge emitted under this requirement with
   confidence 1.0, because both relationships are read directly from syntax
   rather than inferred.
@@ -67,6 +70,7 @@ resolves to a file present in the same extraction batch.
 | FR-003-AC-3 | An import of a third-party package yields no edge and no diagnostic, while an unresolvable relative import yields no edge and one diagnostic | Test (TC-017) |
 | FR-003-AC-4 | A relative import written without an extension resolves through the language's extension and index conventions | Test (TC-018) |
 | FR-003-AC-6 | A declaration's containment parent is the declaration its qualified name names, in every language | Test (TC-092) |
+| FR-003-AC-7 | A relative import inside three nested `export` statements yields one site at its own line: `count` 1 when it resolves, one diagnostic when it does not | Test (TC-208) |
 | FR-003-AC-5 | Every `contains` and `imports` edge carries confidence 1.0 | Test (TC-019) |
 
 ## Dependencies

@@ -57,6 +57,7 @@ satisfiable.
 | Single-file re-extraction, p95 | 20 ms | 50 ms | performance-benchmarking |
 | Peak resident memory during full extraction | 1.0 GB | 2.0 GB | performance-benchmarking |
 | Fixpoint iterations to convergence on the benchmark corpus | ≤ 5 | ≤ 10 | performance-benchmarking |
+| Time for 40,000 nested levels or chained calls against 2,000 | 20 times | 100 times | performance-benchmarking |
 
 ## Verification
 
@@ -82,6 +83,7 @@ gate so that shared-runner variance cannot make the ordinary suite flaky.
 | NFR-003-AC-3 | Peak resident memory during full extraction stays within 2.0 GB | Test (TC-064) |
 | NFR-003-AC-4 | Fixpoint resolution converges within 10 iterations on the benchmark corpus | Test (TC-065) |
 | NFR-003-AC-5 | A consumer holding a batch's parses re-extracts it without the library re-parsing any unchanged file, and gets records identical to a full extraction | Test (TC-077) |
+| NFR-003-AC-6 | The time for one file grows with its length and not with its nesting: 40,000 nested blocks, exports or generic types, or chained calls, take less than 100 times as long as 2,000 | Test (TC-209) |
 
 ## Dependencies
 
