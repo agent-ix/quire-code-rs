@@ -356,7 +356,7 @@ fn scan_for_declaration_structure_error(
         if !node.has_error() {
             continue;
         }
-        let has_executable_scope = is_declaration_node(node) || is_cpp_lambda_expression(node);
+        let has_executable_scope = is_declaration_node(node) || is_anonymous_function(node);
         let check_direct_children = has_executable_scope || !inside_executable_body;
         let executable_body = has_executable_scope
             .then(|| executable_body_field(node))
@@ -368,6 +368,9 @@ fn scan_for_declaration_structure_error(
             } else {
                 inside_executable_body
             };
+            if has_executable_scope && is_expression_body_error(child) {
+                return (child, false, true);
+            }
             (child, check_direct_children, child_inside_body)
         }));
         open[first..].reverse();
@@ -375,11 +378,15 @@ fn scan_for_declaration_structure_error(
     None
 }
 
-/// C++ lambdas are expressions, not declarations, but their compound body is
-/// executable code and follows the same body-local error rule.
+/// C++ and C# lambdas and C# anonymous methods are expressions, not
+/// declarations, but their body is executable code and follows the same
+/// body-local error rule.
 #[implements("FR-013-AC-10")]
-fn is_cpp_lambda_expression(node: Node<'_>) -> bool {
-    node.kind() == "lambda_expression"
+fn is_anonymous_function(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "lambda_expression" | "anonymous_method_expression"
+    )
 }
 
 /// Whether `node` is itself a declaration this rule re-evaluates from
@@ -412,7 +419,30 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "class_declaration"
             | "class"
             | "internal_module"
+            // C#
+            | "method_declaration"
+            | "constructor_declaration"
+            | "destructor_declaration"
+            | "operator_declaration"
+            | "conversion_operator_declaration"
+            | "local_function_statement"
+            | "accessor_declaration"
+            | "property_declaration"
+            | "indexer_declaration"
     )
+}
+
+/// Whether `node` is what is left of a C# `=>` body that did not parse. The
+/// grammar puts that `ERROR` beside the body, not inside it: between the body
+/// and the `;`, or in the body's place when no expression follows the `=>`.
+#[implements("FR-013-AC-10")]
+fn is_expression_body_error(node: Node<'_>) -> bool {
+    node.is_error()
+        && node.next_sibling().is_some_and(|next| next.kind() == ";")
+        && (node
+            .prev_sibling()
+            .is_some_and(|prev| prev.kind() == "arrow_expression_clause")
+            || node.child(0).is_some_and(|first| first.kind() == "=>"))
 }
 
 /// `node`'s `body` field when it holds executable code. Containers whose
@@ -430,21 +460,38 @@ fn is_declaration_node(node: Node<'_>) -> bool {
 /// limitations" for why this rule is nonetheless expected to cover it.)
 #[implements("FR-013-AC-10")]
 fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
-    if !matches!(
-        node.kind(),
+    match node.kind() {
         "function_item"
-            | "function_definition"
-            | "function_declaration"
-            | "function_expression"
-            | "generator_function_declaration"
-            | "generator_function"
-            | "method_definition"
-            | "arrow_function"
-            | "lambda_expression"
-    ) {
-        return None;
+        | "function_definition"
+        | "function_declaration"
+        | "function_expression"
+        | "generator_function_declaration"
+        | "generator_function"
+        | "method_definition"
+        | "arrow_function"
+        | "lambda_expression"
+        | "method_declaration"
+        | "constructor_declaration"
+        | "destructor_declaration"
+        | "operator_declaration"
+        | "conversion_operator_declaration"
+        | "local_function_statement"
+        | "accessor_declaration" => node.child_by_field_name("body"),
+        // A C# property's `value` is also its `= ...` initializer, which is
+        // not a body; only the `=>` form is.
+        "property_declaration" | "indexer_declaration" => node
+            .child_by_field_name("value")
+            .filter(|value| value.kind() == "arrow_expression_clause"),
+        // The grammar gives an anonymous method's block no field name.
+        "anonymous_method_expression" => {
+            let mut cursor = node.walk();
+            let block = node
+                .named_children(&mut cursor)
+                .find(|child| child.kind() == "block");
+            block
+        }
+        _ => None,
     }
-    node.child_by_field_name("body")
 }
 
 /// One-based line and zero-based column of the leftmost error or missing node
