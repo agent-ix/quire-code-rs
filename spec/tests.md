@@ -243,7 +243,7 @@ targets backed; a row whose test is unwritten carries 🚧 and says so.
 | TC-210 | Consumer parses C# and walks the tree to an attribute; an error in a body is reported | Integration | P2 | FR-013-AC-17 | ✅ |
 | TC-211 | A body-local error in each C# body-bearing member is visible without a structural diagnostic | Integration | P1 | FR-013-AC-10 | ✅ |
 | TC-212 | Consumer parses Java and walks the tree; an error in a method body stays body-local | Integration | P2 | FR-013-AC-18 | ✅ |
-| TC-213 | A missing `}` in a Java method hides later methods, reported by `syntax_error()` only (disclosed limitation) | Integration | P2 | FR-013-AC-10 | ✅ |
+| TC-213 | A missing `}` in a Java method hides a later method, reported by `syntax_error()` only (disclosed limitation) | Integration | P2 | FR-013-AC-10 | ✅ |
 | TC-214 | Java `import module` and statements before `super(...)` are reported as errors (disclosed limitation) | Integration | P2 | FR-013-AC-10 | ✅ |
 | TC-215 | A broken header in a Java local record, enum or interface is a structural diagnostic | Integration | P2 | FR-013-AC-3 | ✅ |
 | TC-137 | Every compiled-in language loads its grammar | Unit | P2 | FR-013-CON-3 | ✅ |

@@ -241,9 +241,10 @@ would have to find on their own:
 - **Java static and instance initializer blocks have no body field.** An
   error inside one therefore reads as structural, so `diagnostic()` is
   `Some` for it.
-- **A missing `}` inside a Java method hides the methods after it.** The
-  later methods, with their annotations, parse as local variable declarations
-  inside the first method's body, and `diagnostic()` is `None` (`TC-213`). A
+- **A missing `}` inside a Java method can hide methods after it.** One or
+  more later methods, with their annotations, parse as local variable
+  declarations inside that method's body, and `diagnostic()` is `None`
+  (`TC-213`). A
   Java consumer must report `syntax_error()` as well as `diagnostic()`.
 - **tree-sitter-java 0.23.5 lacks some JDK 25 syntax.** `import module` makes
   `diagnostic()` `Some`, and statements before `super(...)` in a constructor

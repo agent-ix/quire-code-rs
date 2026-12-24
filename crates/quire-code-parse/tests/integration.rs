@@ -827,18 +827,18 @@ final class Square implements Shape {
     assert!(parsed.diagnostic().is_some());
 }
 
-// disclosed limitation: a missing `}` in a method turns the methods after it
-// into local variable declarations, and only `syntax_error()` says so.
+// disclosed limitation: a missing `}` in a method turns a method after it
+// into a local variable declaration, and only `syntax_error()` says so.
 #[cfg(feature = "java")]
 #[trace("TC-213", "FR-013-AC-10")]
 #[test]
-fn java_missing_brace_hides_later_methods_from_diagnostic() {
+fn java_missing_brace_hides_a_later_method_from_diagnostic() {
     let source = "class A {\n    @Test\n    void first() {\n        if (a) {\n            b();\n    }\n    @Test\n    void second() {}\n    @Test\n    void third() {}\n}\n";
     let parsed = parse_file(Language::Java, "A.java", source).expect("tree");
     assert!(parsed.diagnostic().is_none());
     assert!(parsed.syntax_error().is_some());
     let sexp = parsed.root_node().to_sexp();
-    assert_eq!(sexp.matches("(method_declaration").count(), 1, "{sexp}");
+    assert_eq!(sexp.matches("(method_declaration").count(), 2, "{sexp}");
     assert!(sexp.contains("(local_variable_declaration"), "{sexp}");
 }
 
