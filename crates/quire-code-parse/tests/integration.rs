@@ -767,3 +767,61 @@ fn consumer_parses_ada_and_walks_the_tree() {
     assert!(parsed.syntax_error().is_some());
     assert!(parsed.diagnostic().is_some());
 }
+
+// the Java grammar parses the syntax of current releases, and an error inside
+// a method body stays body-local while one in a header does not.
+#[cfg(feature = "java")]
+#[trace("TC-210", "FR-013-AC-17", "FR-013-AC-1", "FR-013-CON-3")]
+#[test]
+fn consumer_parses_java_and_walks_the_tree() {
+    let source = r#"
+package demo;
+
+public sealed interface Shape permits Circle, Square {}
+
+record Circle(double radius) implements Shape {
+    Circle {
+        if (radius < 0) throw new IllegalArgumentException();
+    }
+}
+
+final class Square implements Shape {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    String describe() {
+        return """
+            a "square"
+            """;
+    }
+}
+"#;
+    let parsed = parse_file(Language::Java, "Shape.java", source).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    assert!(parsed.diagnostic().is_none());
+    assert_eq!(parsed.root_node().kind(), "program");
+    let sexp = parsed.root_node().to_sexp();
+    for kind in [
+        "interface_declaration",
+        "permits",
+        "record_declaration",
+        "compact_constructor_declaration",
+        "element_value_array_initializer",
+        "multiline_string_fragment",
+    ] {
+        assert!(sexp.contains(kind), "{kind}: {sexp}");
+    }
+
+    for body in [
+        "class A {\n    void f() {\n        int x = ;\n    }\n}\n",
+        "class A {\n    A() {\n        int x = ;\n    }\n}\n",
+        "record A(int n) {\n    A {\n        int x = ;\n    }\n}\n",
+    ] {
+        let parsed = parse_file(Language::Java, "A.java", body).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "{body}");
+        assert!(parsed.diagnostic().is_none(), "{body}");
+    }
+
+    let header = "class A {\n    void f(int) {}\n}\n";
+    let parsed = parse_file(Language::Java, "A.java", header).expect("tree");
+    assert!(parsed.syntax_error().is_some());
+    assert!(parsed.diagnostic().is_some());
+}

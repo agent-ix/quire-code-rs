@@ -412,6 +412,10 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "class_declaration"
             | "class"
             | "internal_module"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "compact_constructor_declaration"
+            | "record_declaration"
     )
 }
 
@@ -441,6 +445,9 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
             | "method_definition"
             | "arrow_function"
             | "lambda_expression"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "compact_constructor_declaration"
     ) {
         return None;
     }
