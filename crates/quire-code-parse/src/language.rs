@@ -39,6 +39,8 @@ pub enum Language {
     Ada,
     #[cfg(feature = "java")]
     Java,
+    #[cfg(feature = "csharp")]
+    CSharp,
 }
 
 impl Language {
@@ -68,6 +70,8 @@ impl Language {
             Language::Ada => tree_sitter_ada::LANGUAGE.into(),
             #[cfg(feature = "java")]
             Language::Java => tree_sitter_java::LANGUAGE.into(),
+            #[cfg(feature = "csharp")]
+            Language::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         }
     }
 }
@@ -100,6 +104,8 @@ mod tests {
             Language::Ada,
             #[cfg(feature = "java")]
             Language::Java,
+            #[cfg(feature = "csharp")]
+            Language::CSharp,
         ];
         for language in languages {
             let mut parser = tree_sitter::Parser::new();
@@ -120,7 +126,8 @@ mod tests {
         not(feature = "c"),
         not(feature = "cpp"),
         not(feature = "ada"),
-        not(feature = "java")
+        not(feature = "java"),
+        not(feature = "csharp")
     ))]
     #[test]
     fn rust_only_build_has_one_language_variant() {

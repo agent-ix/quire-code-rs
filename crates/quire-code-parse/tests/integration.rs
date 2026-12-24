@@ -768,10 +768,11 @@ fn consumer_parses_ada_and_walks_the_tree() {
     assert!(parsed.diagnostic().is_some());
 }
 
-// the Java grammar parses the syntax of current releases, and an error inside
-// a method body stays body-local while one in a header does not.
+// the Java grammar parses records, sealed types, text blocks and annotation
+// array values, and an error inside a method body stays body-local while one in
+// a header does not.
 #[cfg(feature = "java")]
-#[trace("TC-210", "FR-013-AC-17", "FR-013-AC-1", "FR-013-CON-3")]
+#[trace("TC-212", "FR-013-AC-18", "FR-013-AC-1", "FR-013-CON-3")]
 #[test]
 fn consumer_parses_java_and_walks_the_tree() {
     let source = r#"
@@ -824,4 +825,121 @@ final class Square implements Shape {
     let parsed = parse_file(Language::Java, "A.java", header).expect("tree");
     assert!(parsed.syntax_error().is_some());
     assert!(parsed.diagnostic().is_some());
+}
+
+// disclosed limitation: a missing `}` in a method turns the methods after it
+// into local variable declarations, and only `syntax_error()` says so.
+#[cfg(feature = "java")]
+#[trace("TC-213", "FR-013-AC-10")]
+#[test]
+fn java_missing_brace_hides_later_methods_from_diagnostic() {
+    let source = "class A {\n    @Test\n    void first() {\n        if (a) {\n            b();\n    }\n    @Test\n    void second() {}\n    @Test\n    void third() {}\n}\n";
+    let parsed = parse_file(Language::Java, "A.java", source).expect("tree");
+    assert!(parsed.diagnostic().is_none());
+    assert!(parsed.syntax_error().is_some());
+    let sexp = parsed.root_node().to_sexp();
+    assert_eq!(sexp.matches("(method_declaration").count(), 1, "{sexp}");
+    assert!(sexp.contains("(local_variable_declaration"), "{sexp}");
+}
+
+// disclosed limitation: valid JDK 25 syntax the grammar has no rule for.
+#[cfg(feature = "java")]
+#[trace("TC-214", "FR-013-AC-10")]
+#[test]
+fn java_syntax_the_grammar_lacks_is_reported_as_an_error() {
+    let import = "import module java.base;\n\nclass A {}\n";
+    let parsed = parse_file(Language::Java, "A.java", import).expect("tree");
+    assert_eq!(parsed.diagnostic().map(|found| found.line()), Some(1));
+
+    let prologue =
+        "class B extends A {\n    B(int x) {\n        check(x);\n        super(x);\n    }\n}\n";
+    let parsed = parse_file(Language::Java, "B.java", prologue).expect("tree");
+    assert!(parsed.syntax_error().is_some());
+    assert!(parsed.diagnostic().is_none());
+}
+
+// a type declared in a method body has a header of its own, and an error there
+// is not body-local.
+#[cfg(feature = "java")]
+#[trace("TC-215", "FR-013-AC-3")]
+#[test]
+fn java_local_type_header_errors_are_structural() {
+    for local in [
+        "record R(int n) implements {}",
+        "enum E { A, , B }",
+        "interface I extends { }",
+    ] {
+        let source = format!("class A {{\n    void f() {{\n        {local}\n    }}\n}}\n");
+        let parsed = parse_file(Language::Java, "A.java", &source).expect("tree");
+        assert!(parsed.diagnostic().is_some(), "{local}");
+    }
+}
+
+// the C# grammar gives each attribute of a shared list a node of its own, and an
+// error inside a body is reported rather than passed over.
+#[cfg(feature = "csharp")]
+#[trace("TC-210", "FR-013-AC-17")]
+#[test]
+fn consumer_parses_csharp_and_walks_the_tree() {
+    let source = "class Lamp\n{\n    [Fact, Example(\"X-1\")]\n    public void Lights() { }\n}\n";
+    let parsed = parse_file(Language::CSharp, "Lamp.cs", source).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    let mut cursor = parsed.root_node().walk();
+    let mut attributes = Vec::new();
+    loop {
+        if cursor.node().kind() == "attribute" {
+            attributes.push(&source[cursor.node().byte_range()]);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                assert_eq!(attributes, ["Fact", "Example(\"X-1\")"]);
+
+                let broken = "class Lamp\n{\n    void Lights() { if ) { }\n}\n";
+                let parsed = parse_file(Language::CSharp, "Lamp.cs", broken).expect("tree");
+                assert!(parsed.syntax_error().is_some());
+                return;
+            }
+        }
+    }
+}
+
+// an error inside a C# member's body does not cost the member its name or
+// signature, so it is not a declaration-structure error.
+#[cfg(feature = "csharp")]
+#[trace("TC-211", "FR-013-AC-10")]
+#[test]
+fn csharp_member_body_errors_are_body_local() {
+    let members = [
+        "void M() { var x = 1 + ; }",
+        "int M() => 1 + ;",
+        "int M() => ;",
+        "int M() => (1 + );",
+        "Lamp() => x = 1 + ;",
+        "Lamp() { var x = 1 + ; }",
+        "~Lamp() { var x = 1 + ; }",
+        "public static Lamp operator +(Lamp a, Lamp b) { return a + ; }",
+        "public static implicit operator int(Lamp a) { return 1 + ; }",
+        "void M() { void Local() { var x = 1 + ; } }",
+        "int P { get { return 1 + ; } }",
+        "int P { set { var x = 1 + ; } }",
+        "int P => 1 + ;",
+        "int this[int i] => i + ;",
+        "int this[int i] { get { return i + ; } }",
+        "event System.Action E { add { var x = 1 + ; } remove { } }",
+        "System.Action F = () => { var x = 1 + ; };",
+        "System.Action F = delegate { var x = 1 + ; };",
+    ];
+    for member in members {
+        let source = format!("class Lamp\n{{\n    {member}\n}}\n");
+        let parsed = parse_file(Language::CSharp, "Lamp.cs", &source).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "no error: {member}");
+        assert!(parsed.diagnostic().is_none(), "structural: {member}");
+    }
+
+    let broken = "class Lamp\n{\n    void M(int ) { }\n}\n";
+    let parsed = parse_file(Language::CSharp, "Lamp.cs", broken).expect("tree");
+    assert!(parsed.diagnostic().is_some(), "a broken signature");
 }

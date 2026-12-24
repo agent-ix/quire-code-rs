@@ -29,6 +29,8 @@ cpp = ["dep:tree-sitter-cpp"]
 ada = ["dep:tree-sitter-ada"]
 # Java (`.java`), opt-in.
 java = ["dep:tree-sitter-java"]
+# C# (`.cs`), opt-in.
+csharp = ["dep:tree-sitter-c-sharp"]
 
 [dependencies]
 # Re-exported deliberately (see crate docs): re-exporting `tree_sitter` here,
@@ -47,6 +49,7 @@ tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-ada = { workspace = true, optional = true }
 tree-sitter-java = { workspace = true, optional = true }
+tree-sitter-c-sharp = { workspace = true, optional = true }
 thiserror = "^2"
 ix-trace-rs = { version = "=0.1.3", git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 
