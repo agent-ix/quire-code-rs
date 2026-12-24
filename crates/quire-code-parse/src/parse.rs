@@ -378,14 +378,14 @@ fn scan_for_declaration_structure_error(
     None
 }
 
-/// C++ and C# lambdas and C# anonymous methods are expressions, not
-/// declarations, but their body is executable code and follows the same
+/// C++ and C# lambdas, C# anonymous methods and Go function literals are
+/// expressions, not declarations, but their body is executable code and follows the same
 /// body-local error rule.
 #[implements("FR-013-AC-10")]
 fn is_anonymous_function(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
-        "lambda_expression" | "anonymous_method_expression"
+        "lambda_expression" | "anonymous_method_expression" | "func_literal"
     )
 }
 
@@ -435,6 +435,9 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "record_declaration"
             | "enum_declaration"
             | "interface_declaration"
+            // Go, beside the function and method kinds above. A type can be
+            // declared inside a function body.
+            | "type_declaration"
     )
 }
 
@@ -476,6 +479,7 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
         | "method_definition"
         | "arrow_function"
         | "lambda_expression"
+        | "func_literal"
         | "method_declaration"
         | "constructor_declaration"
         | "compact_constructor_declaration"

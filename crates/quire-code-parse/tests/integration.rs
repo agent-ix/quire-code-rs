@@ -943,3 +943,139 @@ fn csharp_member_body_errors_are_body_local() {
     let parsed = parse_file(Language::CSharp, "Lamp.cs", broken).expect("tree");
     assert!(parsed.diagnostic().is_some(), "a broken signature");
 }
+
+// the Go grammar keeps receivers, comments and call arguments apart, and an
+// error inside a body stays body-local.
+#[cfg(feature = "go")]
+#[trace("TC-216", "FR-013-AC-19", "FR-013-AC-1", "FR-013-CON-3")]
+#[test]
+fn consumer_parses_go_and_walks_the_tree() {
+    let source = r#"package lamp
+
+import "testing"
+
+type Lamp struct{ on bool }
+
+type Set[T any] struct{ items []T }
+
+func New() *Lamp { return &Lamp{} }
+
+//ix:implements FR-001
+func (l *Lamp) On() { l.on = true }
+
+func (l Lamp) State() bool { return l.on }
+
+// detached
+
+func (s *Set[T]) Len() int { return len(s.items) }
+
+func TestLamp(t *testing.T)      { verifies(t, "FR-001", `FR-002`, id) }
+func BenchmarkLamp(b *testing.B) {}
+func FuzzLamp(f *testing.F)      {}
+"#;
+    let parsed = parse_file(Language::Go, "lamp_test.go", source).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    assert!(parsed.diagnostic().is_none());
+    let root = parsed.root_node();
+    assert_eq!(root.kind(), "source_file");
+
+    let text = |node: tree_sitter::Node<'_>| &source[node.byte_range()];
+    let mut cursor = root.walk();
+    let top: Vec<_> = root.named_children(&mut cursor).collect();
+    let names = |kind: &str| -> Vec<&str> {
+        top.iter()
+            .filter(|node| node.kind() == kind)
+            .map(|node| text(node.child_by_field_name("name").expect("name")))
+            .collect()
+    };
+    assert_eq!(
+        names("function_declaration"),
+        ["New", "TestLamp", "BenchmarkLamp", "FuzzLamp"]
+    );
+    assert_eq!(names("method_declaration"), ["On", "State", "Len"]);
+    let receivers: Vec<_> = top
+        .iter()
+        .filter_map(|node| node.child_by_field_name("receiver"))
+        .map(text)
+        .collect();
+    assert_eq!(receivers, ["(l *Lamp)", "(l Lamp)", "(s *Set[T])"]);
+    assert_eq!(
+        top.iter()
+            .filter(|node| node.kind() == "type_declaration")
+            .count(),
+        2
+    );
+
+    // Lines between a comment and what follows it: one when attached.
+    let gaps: Vec<_> = top
+        .windows(2)
+        .filter(|pair| pair[0].kind() == "comment")
+        .map(|pair| {
+            (
+                text(pair[0]),
+                pair[1].start_position().row - pair[0].end_position().row,
+            )
+        })
+        .collect();
+    assert_eq!(gaps, [("//ix:implements FR-001", 1), ("// detached", 2)]);
+
+    let test = top
+        .iter()
+        .find(|node| {
+            node.child_by_field_name("name")
+                .is_some_and(|name| text(name) == "TestLamp")
+        })
+        .expect("TestLamp");
+    let call = test
+        .child_by_field_name("body")
+        .and_then(|body| body.named_child(0))
+        .and_then(|list| list.named_child(0))
+        .and_then(|statement| statement.named_child(0))
+        .expect("call");
+    assert_eq!(call.kind(), "call_expression", "{}", root.to_sexp());
+    let arguments = call.child_by_field_name("arguments").expect("arguments");
+    let mut cursor = arguments.walk();
+    let kinds: Vec<_> = arguments
+        .named_children(&mut cursor)
+        .map(|node| node.kind())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "identifier",
+            "interpreted_string_literal",
+            "raw_string_literal",
+            "identifier"
+        ]
+    );
+
+    for body in [
+        "func f() {\n\tx := 1 +\n}\n",
+        "func (r R) f() {\n\tvar x = )\n}\n",
+        "var f = func() {\n\tvar x = )\n}\n",
+        "func f() {\n\tg(func() {\n\t\tvar x = )\n\t})\n}\n",
+    ] {
+        let source = format!("package p\n\n{body}");
+        let parsed = parse_file(Language::Go, "p.go", &source).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "{body}");
+        assert!(parsed.diagnostic().is_none(), "{body}");
+    }
+}
+
+// a header, and a type declared in a body, are not body-local.
+#[cfg(feature = "go")]
+#[trace("TC-217", "FR-013-AC-19", "FR-013-AC-3")]
+#[test]
+fn go_header_errors_are_structural() {
+    for broken in [
+        "func f(a int,, b int) {}\n",
+        "func (r R) f(a []) {}\n",
+        "type T struct {\n\ta int ]\n}\n",
+        "func f() {\n\ttype T struct {\n\t\ta int ]\n\t}\n}\n",
+    ] {
+        let source = format!("package p\n\n{broken}");
+        let parsed = parse_file(Language::Go, "p.go", &source).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "{broken}");
+        assert!(parsed.diagnostic().is_some(), "{broken}");
+    }
+}
