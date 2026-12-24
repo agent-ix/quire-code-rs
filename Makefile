@@ -36,12 +36,12 @@ fmt-check:
 .PHONY: lint
 lint:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	$(CARGO) clippy -p quire-code-parse --all-targets --features bash,ada,csharp,java -- -D warnings
+	$(CARGO) clippy -p quire-code-parse --all-targets --features bash,ada,csharp,java,go -- -D warnings
 
 .PHONY: test
 test:
 	$(CARGO) test --workspace
-	$(CARGO) test -p quire-code-parse --features bash,ada,csharp,java
+	$(CARGO) test -p quire-code-parse --features bash,ada,csharp,java,go
 
 # FR-013-AC-4: a consumer that compiles quire-code-parse with only the `rust`
 # feature links the Rust grammar and no other. Built as a real assertion
@@ -88,11 +88,15 @@ check-single-grammar:
 		echo "FAIL: tree-sitter-java is reachable with only the rust feature enabled" >&2; \
 		exit 1; \
 	fi; \
+	if echo "$$tree_output" | grep -q "tree-sitter-go"; then \
+		echo "FAIL: tree-sitter-go is reachable with only the rust feature enabled" >&2; \
+		exit 1; \
+	fi; \
 	if echo "$$tree_output" | grep -q "tree-sitter-c-sharp"; then \
 		echo "FAIL: tree-sitter-c-sharp is reachable with only the rust feature enabled" >&2; \
 		exit 1; \
 	fi; \
-	echo "check-single-grammar: tree-sitter-rust is linked and tree-sitter-python/typescript/bash/ada/java/c-sharp are not"
+	echo "check-single-grammar: tree-sitter-rust is linked and tree-sitter-python/typescript/bash/ada/java/c-sharp/go are not"
 
 # `measurement` is default-off (required-features on the bin and test target)
 # so a plain `make test`/`cargo test --workspace` silently skips both rather
