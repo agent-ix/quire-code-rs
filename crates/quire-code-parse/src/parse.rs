@@ -368,6 +368,9 @@ fn scan_for_declaration_structure_error(
             } else {
                 inside_executable_body
             };
+            if has_executable_scope && is_expression_body_error(child) {
+                return (child, false, true);
+            }
             (child, check_direct_children, child_inside_body)
         }));
         open[first..].reverse();
@@ -427,6 +430,19 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "property_declaration"
             | "indexer_declaration"
     )
+}
+
+/// Whether `node` is what is left of a C# `=>` body that did not parse. The
+/// grammar puts that `ERROR` beside the body, not inside it: between the body
+/// and the `;`, or in the body's place when no expression follows the `=>`.
+#[implements("FR-013-AC-10")]
+fn is_expression_body_error(node: Node<'_>) -> bool {
+    node.is_error()
+        && node.next_sibling().is_some_and(|next| next.kind() == ";")
+        && (node
+            .prev_sibling()
+            .is_some_and(|prev| prev.kind() == "arrow_expression_clause")
+            || node.child(0).is_some_and(|first| first.kind() == "=>"))
 }
 
 /// `node`'s `body` field when it holds executable code. Containers whose

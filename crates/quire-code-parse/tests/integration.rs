@@ -808,6 +808,9 @@ fn csharp_member_body_errors_are_body_local() {
     let members = [
         "void M() { var x = 1 + ; }",
         "int M() => 1 + ;",
+        "int M() => ;",
+        "int M() => (1 + );",
+        "Lamp() => x = 1 + ;",
         "Lamp() { var x = 1 + ; }",
         "~Lamp() { var x = 1 + ; }",
         "public static Lamp operator +(Lamp a, Lamp b) { return a + ; }",
