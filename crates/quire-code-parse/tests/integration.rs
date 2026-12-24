@@ -798,3 +798,38 @@ fn consumer_parses_csharp_and_walks_the_tree() {
         }
     }
 }
+
+// an error inside a C# member's body does not cost the member its name or
+// signature, so it is not a declaration-structure error.
+#[cfg(feature = "csharp")]
+#[trace("TC-211", "FR-013-AC-10")]
+#[test]
+fn csharp_member_body_errors_are_body_local() {
+    let members = [
+        "void M() { var x = 1 + ; }",
+        "int M() => 1 + ;",
+        "Lamp() { var x = 1 + ; }",
+        "~Lamp() { var x = 1 + ; }",
+        "public static Lamp operator +(Lamp a, Lamp b) { return a + ; }",
+        "public static implicit operator int(Lamp a) { return 1 + ; }",
+        "void M() { void Local() { var x = 1 + ; } }",
+        "int P { get { return 1 + ; } }",
+        "int P { set { var x = 1 + ; } }",
+        "int P => 1 + ;",
+        "int this[int i] => i + ;",
+        "int this[int i] { get { return i + ; } }",
+        "event System.Action E { add { var x = 1 + ; } remove { } }",
+        "System.Action F = () => { var x = 1 + ; };",
+        "System.Action F = delegate { var x = 1 + ; };",
+    ];
+    for member in members {
+        let source = format!("class Lamp\n{{\n    {member}\n}}\n");
+        let parsed = parse_file(Language::CSharp, "Lamp.cs", &source).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "no error: {member}");
+        assert!(parsed.diagnostic().is_none(), "structural: {member}");
+    }
+
+    let broken = "class Lamp\n{\n    void M(int ) { }\n}\n";
+    let parsed = parse_file(Language::CSharp, "Lamp.cs", broken).expect("tree");
+    assert!(parsed.diagnostic().is_some(), "a broken signature");
+}
