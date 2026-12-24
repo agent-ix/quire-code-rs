@@ -767,3 +767,34 @@ fn consumer_parses_ada_and_walks_the_tree() {
     assert!(parsed.syntax_error().is_some());
     assert!(parsed.diagnostic().is_some());
 }
+
+// the C# grammar gives each attribute of a shared list a node of its own, and an
+// error inside a body is reported rather than passed over.
+#[cfg(feature = "csharp")]
+#[trace("TC-210", "FR-013-AC-17")]
+#[test]
+fn consumer_parses_csharp_and_walks_the_tree() {
+    let source = "class Lamp\n{\n    [Fact, Example(\"X-1\")]\n    public void Lights() { }\n}\n";
+    let parsed = parse_file(Language::CSharp, "Lamp.cs", source).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    let mut cursor = parsed.root_node().walk();
+    let mut attributes = Vec::new();
+    loop {
+        if cursor.node().kind() == "attribute" {
+            attributes.push(&source[cursor.node().byte_range()]);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                assert_eq!(attributes, ["Fact", "Example(\"X-1\")"]);
+
+                let broken = "class Lamp\n{\n    void Lights() { if ) { }\n}\n";
+                let parsed = parse_file(Language::CSharp, "Lamp.cs", broken).expect("tree");
+                assert!(parsed.syntax_error().is_some());
+                return;
+            }
+        }
+    }
+}
