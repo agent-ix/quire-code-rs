@@ -139,7 +139,7 @@ parse call borrowed.
 |----|------------|------|------------|
 | FR-013-CON-1 | The crate SHALL NOT impose this repository's own `load → resolve → emit → drop` discipline (ADR-002) on a caller of this API; ADR-002 governs this repository's own extraction pipeline only, and this crate places no upper bound on how long a caller retains the returned `ParsedFile` and its borrowed source | Interface | Inspection |
 | FR-013-CON-2 | The crate SHALL depend on no fact-model, type-environment, call-resolution or record-emission code, so a consumer wanting only a syntax tree does not compile them | Structural | Inspection (`cargo tree`) |
-| FR-013-CON-3 | Each supported language's grammar SHALL be reachable only through a like-named Cargo feature (`rust`, `python`, `typescript`, `bash`, `c`, `cpp`, `ada`), enforced by gating each `Language` variant on that feature | Structural | Test (TC-137, TC-138, TC-196, TC-197, TC-200) |
+| FR-013-CON-3 | Each supported language's grammar SHALL be reachable only through a like-named Cargo feature (`rust`, `python`, `typescript`, `bash`, `c`, `cpp`, `ada`, `java`), enforced by gating each `Language` variant on that feature | Structural | Test (TC-137, TC-138, TC-196, TC-197, TC-200) |
 | FR-013-CON-4 | Mapping a mention, a symbol, or any classification against the returned tree belongs to the consumer, per [FR-005-CON-1](./FR-005-spec-mention-harvesting.md) | Interface | Inspection |
 
 ## Acceptance Criteria
@@ -161,6 +161,7 @@ parse call borrowed.
 | FR-013-AC-13 | A file with a body-local error that `diagnostic()` does not report (`diagnostic()` returns `None`) returns `Some` from `syntax_error()`, naming the file, a one-based line and a zero-based column of the first `ERROR` or `MISSING` node; verified for Rust, Python and TypeScript; a clean parse returns `None` from `syntax_error()` | Test (TC-184, TC-185) |
 | FR-013-AC-14 | Whenever `diagnostic()` returns `Some`, `syntax_error()` returns `Some` | Test (TC-186) |
 | FR-013-AC-16 | With the `ada` feature, a consumer parses an Ada specification and body and walks the tree; a syntax error anywhere in an Ada file, inside a subprogram body included, returns `Some` from both `diagnostic()` and `syntax_error()` | Test (TC-207) |
+| FR-013-AC-17 | With the `java` feature, a consumer parses Java records, sealed types, text blocks and annotation array values with no syntax error and walks the tree; a body-local error in a method or constructor body returns `Some` from `syntax_error()` and `None` from `diagnostic()`, and an error in a method's header returns `Some` from both | Test (TC-210) |
 | FR-013-AC-15 | In a file with a body-local error followed later in source order by a structural error, `syntax_error()` names the earlier body-local position and `diagnostic()` names the later structural one | Test (TC-187) |
 
 
@@ -189,7 +190,7 @@ zero-diagnostic result.
 
 ## Known limitations
 
-Three shapes are disclosed here rather than left to a code comment a reader
+Four shapes are disclosed here rather than left to a code comment a reader
 would have to find on their own:
 
 - **`declare module` blocks and `.d.ts` ambient-module files are not
@@ -236,6 +237,10 @@ would have to find on their own:
   recovery, not something this crate adds; they are pinned so a grammar
   update that changes either is noticed. An unclosed function body
   (`TC-190`) is diagnosed as expected.
+
+- **Java static and instance initializer blocks have no body field.** An
+  error inside one therefore reads as structural, so `diagnostic()` is
+  `Some` for it.
 
 ## Correction record: FND-012, FND-013
 
