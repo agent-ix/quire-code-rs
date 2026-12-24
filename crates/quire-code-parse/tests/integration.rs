@@ -1062,6 +1062,38 @@ func FuzzLamp(f *testing.F)      {}
     }
 }
 
+// disclosed limitation: a missing `}` in a method turns the method after it
+// into an error inside that body, and only `syntax_error()` says so.
+#[cfg(feature = "go")]
+#[trace("TC-218", "FR-013-AC-10", "FR-013-AC-19")]
+#[test]
+fn go_missing_brace_hides_a_later_method_from_diagnostic() {
+    let source = "package p\n\nfunc (r R) First() {\n\tif a {\n\t\tb()\n}\n\nfunc (r R) Second() {}\n\nfunc (r R) Third() {}\n";
+    let parsed = parse_file(Language::Go, "p.go", source).expect("tree");
+    assert!(parsed.diagnostic().is_none());
+    assert_eq!(parsed.syntax_error().map(|found| found.line()), Some(8));
+    let sexp = parsed.root_node().to_sexp();
+    assert_eq!(sexp.matches("(method_declaration").count(), 2, "{sexp}");
+}
+
+// disclosed limitation: valid Go 1.26 and 1.27 syntax the grammar has no rule
+// for.
+#[cfg(feature = "go")]
+#[trace("TC-219", "FR-013-AC-10", "FR-013-AC-19")]
+#[test]
+fn go_syntax_the_grammar_lacks_is_reported_as_an_error() {
+    for body in ["p := new(42)", "g(new(\"a\"))"] {
+        let source = format!("package p\n\nfunc f() {{\n\t{body}\n}}\n");
+        let parsed = parse_file(Language::Go, "p.go", &source).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "{body}");
+        assert!(parsed.diagnostic().is_none(), "{body}");
+    }
+
+    let method = "package p\n\nfunc (r *R) M[T any](x T) T { return x }\n";
+    let parsed = parse_file(Language::Go, "p.go", method).expect("tree");
+    assert_eq!(parsed.diagnostic().map(|found| found.line()), Some(3));
+}
+
 // a header, and a type declared in a body, are not body-local.
 #[cfg(feature = "go")]
 #[trace("TC-217", "FR-013-AC-19", "FR-013-AC-3")]
