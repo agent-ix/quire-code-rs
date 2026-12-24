@@ -768,6 +768,113 @@ fn consumer_parses_ada_and_walks_the_tree() {
     assert!(parsed.diagnostic().is_some());
 }
 
+// the Java grammar parses records, sealed types, text blocks and annotation
+// array values, and an error inside a method body stays body-local while one in
+// a header does not.
+#[cfg(feature = "java")]
+#[trace("TC-212", "FR-013-AC-18", "FR-013-AC-1", "FR-013-CON-3")]
+#[test]
+fn consumer_parses_java_and_walks_the_tree() {
+    let source = r#"
+package demo;
+
+public sealed interface Shape permits Circle, Square {}
+
+record Circle(double radius) implements Shape {
+    Circle {
+        if (radius < 0) throw new IllegalArgumentException();
+    }
+}
+
+final class Square implements Shape {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    String describe() {
+        return """
+            a "square"
+            """;
+    }
+}
+"#;
+    let parsed = parse_file(Language::Java, "Shape.java", source).expect("tree");
+    assert!(parsed.syntax_error().is_none());
+    assert!(parsed.diagnostic().is_none());
+    assert_eq!(parsed.root_node().kind(), "program");
+    let sexp = parsed.root_node().to_sexp();
+    for kind in [
+        "interface_declaration",
+        "permits",
+        "record_declaration",
+        "compact_constructor_declaration",
+        "element_value_array_initializer",
+        "multiline_string_fragment",
+    ] {
+        assert!(sexp.contains(kind), "{kind}: {sexp}");
+    }
+
+    for body in [
+        "class A {\n    void f() {\n        int x = ;\n    }\n}\n",
+        "class A {\n    A() {\n        int x = ;\n    }\n}\n",
+        "record A(int n) {\n    A {\n        int x = ;\n    }\n}\n",
+    ] {
+        let parsed = parse_file(Language::Java, "A.java", body).expect("tree");
+        assert!(parsed.syntax_error().is_some(), "{body}");
+        assert!(parsed.diagnostic().is_none(), "{body}");
+    }
+
+    let header = "class A {\n    void f(int) {}\n}\n";
+    let parsed = parse_file(Language::Java, "A.java", header).expect("tree");
+    assert!(parsed.syntax_error().is_some());
+    assert!(parsed.diagnostic().is_some());
+}
+
+// disclosed limitation: a missing `}` in a method turns a method after it
+// into a local variable declaration, and only `syntax_error()` says so.
+#[cfg(feature = "java")]
+#[trace("TC-213", "FR-013-AC-10")]
+#[test]
+fn java_missing_brace_hides_a_later_method_from_diagnostic() {
+    let source = "class A {\n    @Test\n    void first() {\n        if (a) {\n            b();\n    }\n    @Test\n    void second() {}\n    @Test\n    void third() {}\n}\n";
+    let parsed = parse_file(Language::Java, "A.java", source).expect("tree");
+    assert!(parsed.diagnostic().is_none());
+    assert!(parsed.syntax_error().is_some());
+    let sexp = parsed.root_node().to_sexp();
+    assert_eq!(sexp.matches("(method_declaration").count(), 2, "{sexp}");
+    assert!(sexp.contains("(local_variable_declaration"), "{sexp}");
+}
+
+// disclosed limitation: valid JDK 25 syntax the grammar has no rule for.
+#[cfg(feature = "java")]
+#[trace("TC-214", "FR-013-AC-10")]
+#[test]
+fn java_syntax_the_grammar_lacks_is_reported_as_an_error() {
+    let import = "import module java.base;\n\nclass A {}\n";
+    let parsed = parse_file(Language::Java, "A.java", import).expect("tree");
+    assert_eq!(parsed.diagnostic().map(|found| found.line()), Some(1));
+
+    let prologue =
+        "class B extends A {\n    B(int x) {\n        check(x);\n        super(x);\n    }\n}\n";
+    let parsed = parse_file(Language::Java, "B.java", prologue).expect("tree");
+    assert!(parsed.syntax_error().is_some());
+    assert!(parsed.diagnostic().is_none());
+}
+
+// a type declared in a method body has a header of its own, and an error there
+// is not body-local.
+#[cfg(feature = "java")]
+#[trace("TC-215", "FR-013-AC-3")]
+#[test]
+fn java_local_type_header_errors_are_structural() {
+    for local in [
+        "record R(int n) implements {}",
+        "enum E { A, , B }",
+        "interface I extends { }",
+    ] {
+        let source = format!("class A {{\n    void f() {{\n        {local}\n    }}\n}}\n");
+        let parsed = parse_file(Language::Java, "A.java", &source).expect("tree");
+        assert!(parsed.diagnostic().is_some(), "{local}");
+    }
+}
+
 // the C# grammar gives each attribute of a shared list a node of its own, and an
 // error inside a body is reported rather than passed over.
 #[cfg(feature = "csharp")]

@@ -27,6 +27,8 @@ c = ["dep:tree-sitter-c"]
 cpp = ["dep:tree-sitter-cpp"]
 # Ada and SPARK (`.ads`, `.adb`): briot/tree-sitter-ada, MIT, opt-in.
 ada = ["dep:tree-sitter-ada"]
+# Java (`.java`), opt-in.
+java = ["dep:tree-sitter-java"]
 # C# (`.cs`), opt-in.
 csharp = ["dep:tree-sitter-c-sharp"]
 
@@ -46,6 +48,7 @@ tree-sitter-bash = { workspace = true, optional = true }
 tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-ada = { workspace = true, optional = true }
+tree-sitter-java = { workspace = true, optional = true }
 tree-sitter-c-sharp = { workspace = true, optional = true }
 thiserror = "^2"
 ix-trace-rs = { version = "=0.1.3", git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }

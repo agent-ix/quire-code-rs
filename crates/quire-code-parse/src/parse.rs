@@ -429,6 +429,12 @@ fn is_declaration_node(node: Node<'_>) -> bool {
             | "accessor_declaration"
             | "property_declaration"
             | "indexer_declaration"
+            // Java, beside the method and constructor kinds above. The three
+            // type kinds can be declared inside a method body.
+            | "compact_constructor_declaration"
+            | "record_declaration"
+            | "enum_declaration"
+            | "interface_declaration"
     )
 }
 
@@ -472,6 +478,7 @@ fn executable_body_field(node: Node<'_>) -> Option<Node<'_>> {
         | "lambda_expression"
         | "method_declaration"
         | "constructor_declaration"
+        | "compact_constructor_declaration"
         | "destructor_declaration"
         | "operator_declaration"
         | "conversion_operator_declaration"

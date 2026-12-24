@@ -37,6 +37,8 @@ pub enum Language {
     Cpp,
     #[cfg(feature = "ada")]
     Ada,
+    #[cfg(feature = "java")]
+    Java,
     #[cfg(feature = "csharp")]
     CSharp,
 }
@@ -66,6 +68,8 @@ impl Language {
             Language::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             #[cfg(feature = "ada")]
             Language::Ada => tree_sitter_ada::LANGUAGE.into(),
+            #[cfg(feature = "java")]
+            Language::Java => tree_sitter_java::LANGUAGE.into(),
             #[cfg(feature = "csharp")]
             Language::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         }
@@ -98,6 +102,8 @@ mod tests {
             Language::Cpp,
             #[cfg(feature = "ada")]
             Language::Ada,
+            #[cfg(feature = "java")]
+            Language::Java,
             #[cfg(feature = "csharp")]
             Language::CSharp,
         ];
@@ -120,6 +126,7 @@ mod tests {
         not(feature = "c"),
         not(feature = "cpp"),
         not(feature = "ada"),
+        not(feature = "java"),
         not(feature = "csharp")
     ))]
     #[test]
