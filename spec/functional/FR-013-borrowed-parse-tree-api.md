@@ -139,7 +139,7 @@ parse call borrowed.
 |----|------------|------|------------|
 | FR-013-CON-1 | The crate SHALL NOT impose this repository's own `load → resolve → emit → drop` discipline (ADR-002) on a caller of this API; ADR-002 governs this repository's own extraction pipeline only, and this crate places no upper bound on how long a caller retains the returned `ParsedFile` and its borrowed source | Interface | Inspection |
 | FR-013-CON-2 | The crate SHALL depend on no fact-model, type-environment, call-resolution or record-emission code, so a consumer wanting only a syntax tree does not compile them | Structural | Inspection (`cargo tree`) |
-| FR-013-CON-3 | Each supported language's grammar SHALL be reachable only through a like-named Cargo feature (`rust`, `python`, `typescript`, `bash`, `c`, `cpp`, `ada`), enforced by gating each `Language` variant on that feature | Structural | Test (TC-137, TC-138, TC-196, TC-197, TC-200) |
+| FR-013-CON-3 | Each supported language's grammar SHALL be reachable only through a like-named Cargo feature (`rust`, `python`, `typescript`, `bash`, `c`, `cpp`, `ada`, `csharp`), enforced by gating each `Language` variant on that feature | Structural | Test (TC-137, TC-138, TC-196, TC-197, TC-200) |
 | FR-013-CON-4 | Mapping a mention, a symbol, or any classification against the returned tree belongs to the consumer, per [FR-005-CON-1](./FR-005-spec-mention-harvesting.md) | Interface | Inspection |
 
 ## Acceptance Criteria
@@ -161,6 +161,7 @@ parse call borrowed.
 | FR-013-AC-13 | A file with a body-local error that `diagnostic()` does not report (`diagnostic()` returns `None`) returns `Some` from `syntax_error()`, naming the file, a one-based line and a zero-based column of the first `ERROR` or `MISSING` node; verified for Rust, Python and TypeScript; a clean parse returns `None` from `syntax_error()` | Test (TC-184, TC-185) |
 | FR-013-AC-14 | Whenever `diagnostic()` returns `Some`, `syntax_error()` returns `Some` | Test (TC-186) |
 | FR-013-AC-16 | With the `ada` feature, a consumer parses an Ada specification and body and walks the tree; a syntax error anywhere in an Ada file, inside a subprogram body included, returns `Some` from both `diagnostic()` and `syntax_error()` | Test (TC-207) |
+| FR-013-AC-17 | With the `csharp` feature, a consumer parses a C# file and walks the tree to an attribute of a method, which is a node of its own inside a shared attribute list; a syntax error anywhere in a C# file, inside a method body included, returns `Some` from `syntax_error()` | Test (TC-210) |
 | FR-013-AC-15 | In a file with a body-local error followed later in source order by a structural error, `syntax_error()` names the earlier body-local position and `diagnostic()` names the later structural one | Test (TC-187) |
 
 
