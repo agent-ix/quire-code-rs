@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-29
+
+### Added
+
+- Opt-in parse grammars in `quire-code-parse`, each behind its own feature: C and
+  C++ (`c`, `cpp`, SWM-981), Ada (`ada`), C# (`csharp`), Java (`java`) and Go
+  (`go`, PLAT-2648). None is on by default.
+
+### Fixed
+
+- Trees are walked without the call stack, so deeply nested source cannot
+  overflow it (PLAT-2550).
+
 ### Changed
 
 - An import inside nested statements, such as an `export` in an `export` or an

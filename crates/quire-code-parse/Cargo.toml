@@ -1,6 +1,6 @@
 [package]
 name = "quire-code-parse"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.98.1"
 description = "Shared tree-sitter parse layer: a borrowed syntax tree plus its source text, with no fact model, classification or analysis attached."
